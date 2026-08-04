@@ -1,0 +1,305 @@
+//
+//  ContentView.swift
+//  sage
+//
+//  Menu bar popover: subscriptions first, API-key cycle/usage below.
+//
+
+import SwiftUI
+import Combine
+
+struct ContentView: View {
+    let store: SageStore
+    @State private var showingAddForm = false
+    @State private var newProvider = "openai"
+    @State private var newApiKey = ""
+    @State private var newAdminKey = ""
+    @State private var addError: String?
+    @State private var isSaving = false
+    private let timer = Timer.publish(every: 15 * 60, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if store.configuredProviders.isEmpty && store.detectedSubscriptions.isEmpty {
+                emptyState
+            } else {
+                if !store.detectedSubscriptions.isEmpty {
+                    sectionHeader("Subscriptions")
+                    ForEach(store.detectedSubscriptions, id: \.self) { name in
+                        subscriptionRow(name)
+                    }
+                }
+                if !store.configuredProviders.isEmpty {
+                    if !store.detectedSubscriptions.isEmpty { Divider() }
+                    sectionHeader("API keys")
+                    ForEach(store.configuredProviders, id: \.self) { name in
+                        providerRow(name)
+                    }
+                }
+            }
+            if showingAddForm {
+                Divider()
+                addForm
+            }
+            Divider()
+            footer
+        }
+        .padding(14)
+        .frame(width: 384)
+        .onAppear {
+            Task { await store.refresh() }
+        }
+        .onReceive(timer) { _ in
+            Task { await store.refresh() }
+        }
+    }
+
+    // MARK: - Sections
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+    }
+
+    private func brandColor(_ name: String) -> Color {
+        switch name {
+        case "claude": return .orange
+        case "codex": return .green
+        case "kimi-code": return .indigo
+        case "cursor": return .primary
+        case "openai": return .green
+        case "anthropic": return .orange
+        case "kimi": return .indigo
+        default: return .secondary
+        }
+    }
+
+    private func leftColor(_ left: Double) -> Color {
+        if left <= 10 { return .red }
+        if left <= 35 { return .orange }
+        return .green
+    }
+
+    private func providerRow(_ name: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+                Circle().fill(brandColor(name)).frame(width: 7, height: 7)
+                Text(SageStore.providerLabels[name] ?? name)
+                    .font(.subheadline.weight(.medium))
+            }
+            Text(store.usageText(for: name))
+                .font(.caption)
+                .foregroundStyle(store.isStale(name) ? .orange : .secondary)
+        }
+    }
+
+    private func subscriptionRow(_ name: String) -> some View {
+        let status = store.subscriptionStatuses[name]
+        let windows = status?.windows ?? []
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Circle().fill(brandColor(name)).frame(width: 7, height: 7)
+                Text(SageStore.subscriptionLabels[name] ?? name)
+                    .font(.subheadline.weight(.medium))
+                if let plan = status?.plan {
+                    Text(plan)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let error = status?.error {
+                // An error (e.g. expired session) always wins over stale
+                // cached numbers — old percentages read as live data.
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !windows.isEmpty {
+                ForEach(windows, id: \.label) { window in
+                    windowRow(window)
+                }
+            } else {
+                Text("no data yet")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func windowRow(_ window: UsageWindow) -> some View {
+        let used = window.usedPercent ?? 0
+        let left = max(0, 100 - used)
+        let label = window.label.replacingOccurrences(of: "(all models)", with: "").trimmingCharacters(in: .whitespaces)
+        return HStack(spacing: 8) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 104, alignment: .leading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            usageBar(used: used, color: leftColor(left))
+            Text("\(Int(left))% left")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(leftColor(left))
+                .frame(width: 52, alignment: .trailing)
+            Text(SageStore.resetText(window.resetsAt) ?? "")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(width: 56, alignment: .trailing)
+                .lineLimit(1)
+        }
+    }
+
+    private func usageBar(used: Double, color: Color) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.12))
+                if used > 0 {
+                    Capsule().fill(color)
+                        .frame(width: geo.size.width * min(1, max(0.02, used / 100)))
+                }
+            }
+        }
+        .frame(height: 6)
+        .accessibilityLabel("usage")
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Nothing to show yet.")
+                .font(.subheadline)
+            Text("Add an API key with the + button, or sign in to Claude Code, Codex, or Kimi Code — subscriptions appear automatically.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - Add-key form
+
+    private var addForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Provider", selection: $newProvider) {
+                Text("OpenAI").tag("openai")
+                Text("Anthropic").tag("anthropic")
+                Text("Kimi").tag("kimi")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            SecureField("API key", text: $newApiKey)
+                .textFieldStyle(.roundedBorder)
+            SecureField("Admin key (optional, enables spend)", text: $newAdminKey)
+                .textFieldStyle(.roundedBorder)
+
+            if let addError {
+                Text(addError)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            HStack {
+                Button(isSaving ? "Validating…" : "Save") {
+                    isSaving = true
+                    addError = nil
+                    Task {
+                        let error = await store.addProvider(newProvider, apiKey: newApiKey, adminKey: newAdminKey)
+                        isSaving = false
+                        if let error {
+                            addError = "saved, but validation failed: \(error)"
+                        } else {
+                            showingAddForm = false
+                            newApiKey = ""
+                            newAdminKey = ""
+                        }
+                    }
+                }
+                .disabled(newApiKey.isEmpty || isSaving)
+                Button("Cancel") {
+                    showingAddForm = false
+                    addError = nil
+                }
+            }
+            .font(.caption)
+        }
+    }
+
+    // MARK: - Footer
+
+    private var footer: some View {
+        HStack(spacing: 16) {
+            HoverIconButton(systemName: "arrow.clockwise", help: "Refresh", disabled: store.isRefreshing) {
+                Task { await store.refresh() }
+            }
+
+            HoverIconButton(systemName: showingAddForm ? "minus" : "plus", help: "Add API key") {
+                showingAddForm.toggle()
+                addError = nil
+            }
+
+            Spacer()
+
+            HoverMenuButton {
+                Button("Open ~/.sage folder") {
+                    NSWorkspace.shared.open(SageStore.directory)
+                }
+                Divider()
+                Button("Quit sage") {
+                    NSApplication.shared.terminate(nil)
+                }
+            }
+        }
+        .font(.system(size: 14, weight: .medium))
+    }
+}
+
+#Preview {
+    ContentView(store: SageStore())
+}
+
+// MARK: - Footer buttons with hover feedback
+
+struct HoverIconButton: View {
+    let systemName: String
+    let help: String
+    var disabled = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .frame(width: 24, height: 24)
+                .background(hovering && !disabled ? Color.primary.opacity(0.12) : .clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(disabled ? .tertiary : .primary)
+        .disabled(disabled)
+        .onHover { hovering = $0 }
+        .help(help)
+    }
+}
+
+struct HoverMenuButton<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            content()
+        } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: 24, height: 24)
+                .background(hovering ? Color.primary.opacity(0.12) : .clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .onHover { hovering = $0 }
+    }
+}
