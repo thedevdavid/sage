@@ -1,7 +1,7 @@
 {
   "name": "sage-usage",
   "version": "0.1.0",
-  "description": "Local-only usage & billing-cycle tracker for OpenAI, Anthropic (Claude) and Kimi (Moonshot) API keys.",
+  "description": "Local-only usage & billing-cycle tracker for LLM API keys and subscriptions (OpenAI, Anthropic/Claude, Kimi, Cursor).",
   "type": "module",
   "bin": {
     "sage-usage": "./bin/sage.js"
@@ -24,5 +24,15 @@
     "billing",
     "cli"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thedevdavid/sage.git",
+    "directory": "cli"
+  },
+  "homepage": "https://thedevdavid.github.io/sage/",
+  "bugs": "https://github.com/thedevdavid/sage/issues",
+  "publishConfig": {
+    "access": "public"
+  }
 }
