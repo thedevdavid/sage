@@ -137,6 +137,10 @@ The only stored credential is `TAP_TOKEN`, a fine-grained PAT limited to the
 tap repo (`Contents: read and write`) — cross-repo pushes are the one thing the
 built-in Actions token cannot do.
 
+The app ships ad-hoc signed, so macOS warns on first launch. See
+[SIGNING.md](SIGNING.md) to set up Developer ID signing and notarization, which
+the release workflow picks up automatically once the secrets exist.
+
 ## License
 
 MIT
