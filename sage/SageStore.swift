@@ -2,7 +2,7 @@
 //  SageStore.swift
 //  sage
 //
-//  Local state: reads ~/.sage/config.json (written by the sage-usage CLI),
+//  Local state: reads ~/.sage/config.json (written by the sage CLI),
 //  fetches provider usage, and mirrors the CLI's ~/.sage/cache.json schema.
 //
 

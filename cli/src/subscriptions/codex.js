@@ -65,7 +65,7 @@ export async function fetchStatus() {
       headers: {
         Authorization: `Bearer ${tokens.access_token}`,
         ...(tokens.account_id ? { 'ChatGPT-Account-Id': tokens.account_id } : {}),
-        'User-Agent': 'codex_cli_rs/0.50.0 (sage-usage)',
+        'User-Agent': 'codex_cli_rs/0.50.0 (sage)',
         Accept: 'application/json',
       },
     });

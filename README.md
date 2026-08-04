@@ -11,7 +11,7 @@ Three ways to use it, one shared local store:
 
 | Piece | What it is |
 | --- | --- |
-| **CLI** (`cli/`) | Zero-dependency CLI (runs on Bun or Node): `bunx sage-usage status` |
+| **CLI** (`cli/`) | Zero-dependency CLI (runs on Bun or Node): `bunx @thedevdavid/sage status` |
 | **macOS app** (`sage/`) | Menu bar app built from the included Xcode project |
 | **Agent skill** (`cli/skill/sage/`) | Teaches coding agents to answer usage questions via the CLI |
 | **Website** (`site/`) | This product's single-page static site |
@@ -19,8 +19,8 @@ Three ways to use it, one shared local store:
 ## Quick start
 
 ```bash
-bunx sage-usage add openai      # or anthropic, kimi — prompts securely for your key
-bunx sage-usage status
+bunx @thedevdavid/sage add openai      # or anthropic, kimi — prompts securely for your key
+bunx @thedevdavid/sage status
 ```
 
 ```
@@ -44,7 +44,7 @@ No provider exposes your actual billing cycle via API, so sage anchors the
 cycle to a monthly reset day you choose:
 
 ```bash
-sage-usage cycle --set-reset-day 15
+sage cycle --set-reset-day 15
 ```
 
 ## Subscription tracking
@@ -73,12 +73,12 @@ sage tells you to open the respective tool once to refresh it. Env overrides:
 ## CLI commands
 
 ```
-sage-usage status [--json]               cycle + usage for all providers
-sage-usage add <provider> [--key K] [--admin-key K]
-sage-usage remove <provider>
-sage-usage usage [provider] [--json]
-sage-usage cycle [--set-reset-day N]
-sage-usage skill install [--project]     install the agent skill
+sage status [--json]               cycle + usage for all providers
+sage add <provider> [--key K] [--admin-key K]
+sage remove <provider>
+sage usage [provider] [--json]
+sage cycle [--set-reset-day N]
+sage skill install [--project]     install the agent skill
 ```
 
 `--json` output is stable and agent/script-friendly.
@@ -105,11 +105,11 @@ the CLI — both share `~/.sage/`. It refreshes every 15 minutes.
 ## Agent skill
 
 ```bash
-bunx sage-usage skill install            # → ~/.agents/skills/sage/SKILL.md
-bunx sage-usage skill install --project  # → ./.agents/skills/sage/SKILL.md
+bunx @thedevdavid/sage skill install            # → ~/.agents/skills/sage/SKILL.md
+bunx @thedevdavid/sage skill install --project  # → ./.agents/skills/sage/SKILL.md
 ```
 
-Your coding agent then knows to run `sage-usage status --json` when you ask
+Your coding agent then knows to run `sage status --json` when you ask
 about API spend or cycle status — without ever reading your keys.
 
 ## Development

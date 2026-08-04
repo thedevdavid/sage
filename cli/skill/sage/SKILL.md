@@ -1,11 +1,11 @@
 ---
 name: sage
-description: Check LLM API usage, spend, and billing cycle for OpenAI, Anthropic (Claude), and Kimi (Moonshot) via the sage-usage CLI. Use when the user asks about API usage, current spend, remaining balance, or billing cycle status for these providers.
+description: Check LLM API usage, spend, and billing cycle for OpenAI, Anthropic (Claude), and Kimi (Moonshot) via the sage CLI. Use when the user asks about API usage, current spend, remaining balance, or billing cycle status for these providers.
 ---
 
 # sage — LLM usage & billing cycle checks
 
-`sage-usage` is a local-only CLI that reports the current billing cycle and API
+`sage` is a local-only CLI that reports the current billing cycle and API
 usage/spend for OpenAI, Anthropic (Claude), and Kimi (Moonshot). All data lives
 in `~/.sage/`; there is no account, server, or telemetry.
 
@@ -22,13 +22,13 @@ in `~/.sage/`; there is no account, server, or telemetry.
 Run the CLI (never read `~/.sage/config.json` yourself — it contains API keys):
 
 ```bash
-sage-usage status --json      # { cycle, api, subscriptions } — machine-readable
-sage-usage usage openai       # one API-key provider, human-readable
-sage-usage usage codex        # one subscription, human-readable
-sage-usage cycle              # cycle boundaries and days remaining
+sage status --json      # { cycle, api, subscriptions } — machine-readable
+sage usage openai       # one API-key provider, human-readable
+sage usage codex        # one subscription, human-readable
+sage cycle              # cycle boundaries and days remaining
 ```
 
-If `sage-usage` is not on PATH, use `bunx sage-usage ...` instead.
+If `sage` is not on PATH, use `bunx @thedevdavid/sage ...` instead.
 
 API-key providers live under `api` in the JSON; subscriptions (Claude Max,
 ChatGPT/Codex, Kimi Code — auto-detected from local CLI credentials) live
@@ -43,7 +43,7 @@ If a provider is not configured, tell the user to run interactively (key entry
 is a hidden prompt):
 
 ```bash
-sage-usage add openai      # or anthropic, kimi
+sage add openai      # or anthropic, kimi
 ```
 
 Notes to communicate honestly:
@@ -52,7 +52,7 @@ Notes to communicate honestly:
   regular key sage reports key validity, not spend.
 - Kimi reports account balance (no per-cycle spend API exists).
 - The billing cycle is anchored to a user-set monthly reset day
-  (`sage-usage cycle --set-reset-day N`, default 1); no provider exposes the
+  (`sage cycle --set-reset-day N`, default 1); no provider exposes the
   real billing cycle via API.
 
 If the output shows `stale`/cached data, say so — it means the fetch failed and

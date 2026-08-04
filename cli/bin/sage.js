@@ -13,9 +13,9 @@ import { promptSecret } from '../src/prompt.js';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 
-const HELP = `sage-usage — local-only usage & billing-cycle tracker for LLM API keys and subscriptions
+const HELP = `sage — local-only usage & billing-cycle tracker for LLM API keys and subscriptions
 
-Usage: sage-usage <command> [options]
+Usage: sage <command> [options]
 
 Commands:
   status [--json]               Cycle + usage for API keys and subscriptions (default)
@@ -156,7 +156,7 @@ function usageBar(usedPercent, width = 16) {
 }
 
 function formatUsage(status) {
-  if (!status) return 'no data yet — run `sage-usage status` online once';
+  if (!status) return 'no data yet — run `sage status` online once';
   if (status.error) return paint('red', `error: ${status.error}`);
   if (!status.ok) return 'invalid key';
   const u = status.usage;
@@ -213,7 +213,7 @@ function printSubscription(name, status) {
 function printStatus({ cycle, api, subscriptions, configured, detected }) {
   if (configured.length === 0 && detected.length === 0) {
     console.log('No API keys configured and no subscriptions detected.');
-    console.log('Add a key:  sage-usage add openai   (or anthropic, kimi)');
+    console.log('Add a key:  sage add openai   (or anthropic, kimi)');
     console.log('Subscriptions appear automatically once Claude Code, Codex, or Kimi Code is signed in.');
     return;
   }
@@ -285,7 +285,7 @@ const COMMANDS = {
       console.log(`${name} added · ${formatUsage(status)}`);
     } catch (err) {
       console.log(`${name} saved, but validation failed: ${err.message}`);
-      console.log('The key is stored; `sage-usage status` will retry.');
+      console.log('The key is stored; `sage status` will retry.');
     }
   },
 
@@ -322,7 +322,7 @@ const COMMANDS = {
     if (name) {
       const isApi = isProvider(name);
       const status = data.api[name] ?? data.subscriptions[name];
-      if (isApi && !data.configured.includes(name)) fail(`${name} is not configured — run: sage-usage add ${name}`);
+      if (isApi && !data.configured.includes(name)) fail(`${name} is not configured — run: sage add ${name}`);
       if (!isApi && !data.detected.includes(name)) fail(`${name} was not detected on this machine`);
       if (isApi) {
         console.log(`${name}: ${formatUsage(status)}`);
@@ -357,7 +357,7 @@ const COMMANDS = {
   },
 
   async skill({ positional, flags }) {
-    if (positional[0] !== 'install') fail('usage: sage-usage skill install [--project]');
+    if (positional[0] !== 'install') fail('usage: sage skill install [--project]');
     const source = join(ROOT, 'skill', 'sage', 'SKILL.md');
     if (!existsSync(source)) fail(`bundled skill not found at ${source}`);
     const targetDir = flags.project

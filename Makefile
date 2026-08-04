@@ -5,7 +5,7 @@ DERIVED := build
 
 all: cli app site ## link CLI, build+launch menu bar app, serve site
 
-cli: ## put `sage-usage` on your PATH (bun link)
+cli: ## put `sage` on your PATH (bun link)
 	cd cli && bun link
 
 app: ## build and launch the macOS menu bar app

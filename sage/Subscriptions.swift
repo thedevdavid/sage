@@ -159,7 +159,7 @@ nonisolated func fetchCodexSubscription() async throws -> ProviderStatus {
     }
     var headers = ["Authorization": "Bearer \(token)",
                    "Accept": "application/json",
-                   "User-Agent": "codex_cli_rs/0.50.0 (sage-usage)"]
+                   "User-Agent": "codex_cli_rs/0.50.0 (sage)"]
     if let accountId = tokens["account_id"] as? String { headers["ChatGPT-Account-Id"] = accountId }
     let json = try await httpJSON(URL(string: "https://chatgpt.com/backend-api/wham/usage")!, headers: headers)
     let data = json as? [String: Any] ?? [:]
