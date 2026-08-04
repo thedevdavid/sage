@@ -4,7 +4,7 @@
   "description": "Local-only usage & billing-cycle tracker for LLM API keys and subscriptions (OpenAI, Anthropic/Claude, Kimi, Cursor).",
   "type": "module",
   "bin": {
-    "sage": "./bin/sage.js"
+    "sage": "bin/sage.js"
   },
   "engines": {
     "node": ">=18"
