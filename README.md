@@ -118,6 +118,22 @@ about API spend or cycle status — without ever reading your keys.
 - App: `xcodebuild -project sage.xcodeproj -scheme sage -destination 'platform=macOS' build`
 - Site: `python3 -m http.server 8080 -d site` — one static `index.html`, no build step.
 
+## Releasing
+
+```bash
+make release VERSION=0.1.2
+```
+
+That bumps `cli/package.json`, commits, tags `v0.1.2` and pushes. The tag
+triggers `.github/workflows/release.yml`, which does the rest on a macOS
+runner: smoke-tests the CLI, builds and zips the app, creates the GitHub
+release, publishes to npm (trusted publishing — no token stored), and commits
+the bumped formula + cask to `thedevdavid/homebrew-tap`.
+
+The only stored credential is `TAP_TOKEN`, a fine-grained PAT limited to the
+tap repo (`Contents: read and write`) — cross-repo pushes are the one thing the
+built-in Actions token cannot do.
+
 ## License
 
 MIT

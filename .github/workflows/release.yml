@@ -1,0 +1,99 @@
+name: Release
+
+# Tag a version and everything ships: GitHub release + app zip, npm package,
+# and the homebrew formula/cask bumped in thedevdavid/homebrew-tap.
+#   make release VERSION=0.1.2
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # create the release, upload the app zip
+  id-token: write # npm trusted publishing (OIDC) — no npm token stored
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm # trusted publishing needs npm >= 11.5.1
+        run: npm install -g npm@latest
+
+      - name: Check tag matches CLI version
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          packaged=$(node -p "require('./cli/package.json').version")
+          if [ "$version" != "$packaged" ]; then
+            echo "tag $GITHUB_REF_NAME does not match cli/package.json ($packaged)" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test CLI
+        run: |
+          export HOME=$(mktemp -d)
+          node cli/bin/sage.js version
+          node cli/bin/sage.js cycle
+          node cli/bin/sage.js status --json | node -e "JSON.parse(require('fs').readFileSync(0))"
+          node cli/bin/sage.js skill install
+
+      - name: Build macOS app
+        run: |
+          xcodebuild -project sage.xcodeproj -scheme sage -configuration Release \
+            -destination 'platform=macOS' -derivedDataPath build-release \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            build
+          ditto -c -k --sequesterRsrc --keepParent \
+            build-release/Build/Products/Release/sage.app sage.app.zip
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "sage $GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" sage.app.zip --clobber
+
+      - name: Publish to npm
+        run: |
+          cp README.md LICENSE cli/
+          cd cli && npm publish
+
+      - name: Bump homebrew tap
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          test -n "$TAP_TOKEN" || { echo "TAP_TOKEN secret is not set" >&2; exit 1; }
+          tarball="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz"
+          tarball_sha=$(curl -fsSL "$tarball" | shasum -a 256 | cut -d' ' -f1)
+          zip_sha=$(shasum -a 256 sage.app.zip | cut -d' ' -f1)
+
+          git clone --depth 1 "https://x-access-token:$TAP_TOKEN@github.com/thedevdavid/homebrew-tap.git" tap
+          cd tap
+          sed -i '' \
+            -e "s|^  url \".*\"|  url \"$tarball\"|" \
+            -e "s|^  sha256 \".*\"|  sha256 \"$tarball_sha\"|" Formula/sage.rb
+          sed -i '' \
+            -e "s|^  version \".*\"|  version \"$VERSION\"|" \
+            -e "s|^  sha256 \".*\"|  sha256 \"$zip_sha\"|" Casks/sage.rb
+
+          if git diff --quiet; then
+            echo "tap already up to date"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "sage $VERSION"
+            git push
+          fi

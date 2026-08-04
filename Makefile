@@ -1,7 +1,7 @@
 CLI := bun cli/bin/sage.js
 DERIVED := build
 
-.PHONY: all cli app site skill test
+.PHONY: all cli app site skill test release
 
 all: cli app site ## link CLI, build+launch menu bar app, serve site
 
@@ -32,3 +32,11 @@ test: ## offline CLI smoke test in a sandboxed HOME (no keys touched)
 	@ls -la /tmp/sage-test/.sage /tmp/sage-test/.agents/skills/sage
 	@rm -rf /tmp/sage-test
 	@echo "smoke test OK"
+
+release: ## cut a release: make release VERSION=0.1.2 (CI publishes npm + brew + app)
+	@test -n "$(VERSION)" || { echo "usage: make release VERSION=0.1.2"; exit 1; }
+	@git diff --quiet || { echo "working tree is dirty"; exit 1; }
+	cd cli && npm version $(VERSION) --no-git-tag-version
+	git commit -am "sage v$(VERSION)"
+	git tag v$(VERSION)
+	git push origin main --follow-tags
