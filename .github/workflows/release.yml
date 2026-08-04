@@ -66,7 +66,14 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" sage.app.zip --clobber
 
       - name: Publish to npm
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
+          # skip if already published, so a failed later step can be re-run
+          if [ -n "$(npm view "@thedevdavid/sage@$VERSION" version 2>/dev/null)" ]; then
+            echo "@thedevdavid/sage@$VERSION is already on npm — skipping"
+            exit 0
+          fi
           cp README.md LICENSE cli/
           cd cli && npm publish
 
