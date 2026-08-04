@@ -181,7 +181,7 @@ function cleanLabel(label) {
   return String(label).replace('(all models)', '').trim();
 }
 
-function printSubscription(name, status) {
+function printSubscription(name, status, labelWidth) {
   const brand = BRAND[name] ?? 15;
   const cached = status?.stale ? ` ${paint('yellow', '· cached')}` : '';
   console.log(`${paint256(brand, '●')} ${paint256(brand, bold(name))}${status?.plan ? dim(` · ${status.plan}`) : ''}${cached}`);
@@ -196,7 +196,6 @@ function printSubscription(name, status) {
     return;
   }
   const windows = status.windows ?? [];
-  const labelWidth = Math.max(8, ...windows.map((w) => cleanLabel(w.label).length));
   for (const w of windows) {
     const left = Math.max(0, Math.round(100 - (Number(w.usedPercent) || 0)));
     const reset = formatReset(w.resetsAt);
@@ -217,8 +216,13 @@ function printStatus({ cycle, api, subscriptions, configured, detected }) {
     console.log('Subscriptions appear automatically once Claude Code, Codex, or Kimi Code is signed in.');
     return;
   }
+  // One global label column so bars and dates align across providers.
+  const labelWidth = Math.max(
+    8,
+    ...detected.flatMap((name) => (subscriptions[name]?.windows ?? []).map((w) => cleanLabel(w.label).length)),
+  );
   for (const name of detected) {
-    printSubscription(name, subscriptions[name]);
+    printSubscription(name, subscriptions[name], labelWidth);
   }
   if (configured.length > 0) {
     if (detected.length > 0) console.log();
@@ -328,7 +332,8 @@ const COMMANDS = {
         console.log(`${name}: ${formatUsage(status)}`);
         if (status?.note) console.log(dim(`note: ${status.note}`));
       } else {
-        printSubscription(name, status);
+        const width = Math.max(8, ...(status?.windows ?? []).map((w) => cleanLabel(w.label).length));
+        printSubscription(name, status, width);
       }
       return;
     }
