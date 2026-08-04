@@ -88,10 +88,6 @@ struct SageCache: Codable {
 struct Cycle {
     let start: Date
     let end: Date
-    let daysInCycle: Int
-    let dayOfCycle: Int
-    var daysLeft: Int { daysInCycle - dayOfCycle }
-    var progress: Double { Double(dayOfCycle) / Double(daysInCycle) }
 }
 
 enum CycleMath {
@@ -111,9 +107,7 @@ enum CycleMath {
         let nextMonth = calendar.date(byAdding: .month, value: 1, to: start)!
         let nextComps = calendar.dateComponents([.year, .month], from: nextMonth)
         let end = resetDate(year: nextComps.year!, month: nextComps.month!)
-        let daysInCycle = calendar.dateComponents([.day], from: start, to: end).day!
-        let dayOfCycle = calendar.dateComponents([.day], from: start, to: today).day! + 1
-        return Cycle(start: start, end: end, daysInCycle: daysInCycle, dayOfCycle: dayOfCycle)
+        return Cycle(start: start, end: end)
     }
 }
 
