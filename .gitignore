@@ -1,0 +1,11 @@
+# macOS / Xcode
+DerivedData/
+xcuserdata/
+*.xcuserstate
+build/
+
+# Node
+node_modules/
+
+# sage runtime data (never commit keys)
+.sage/

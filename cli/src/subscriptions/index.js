@@ -1,0 +1,29 @@
+import * as claude from './claude.js';
+import * as codex from './codex.js';
+import * as kimi from './kimi.js';
+import * as cursor from './cursor.js';
+
+// Subscription sources are auto-detected from local app/CLI credentials —
+// nothing to configure. Anthropic rate-limits its usage endpoint hard,
+// so each source declares a minimum fetch interval served from cache.
+export const SUBSCRIPTIONS = {
+  claude: { fetchStatus: claude.fetchStatus, available: claude.available, minIntervalMs: 5 * 60_000 },
+  codex: { fetchStatus: codex.fetchStatus, available: codex.available, minIntervalMs: 60_000 },
+  'kimi-code': { fetchStatus: kimi.fetchStatus, available: kimi.available, minIntervalMs: 60_000 },
+  cursor: { fetchStatus: cursor.fetchStatus, available: cursor.available, minIntervalMs: 60_000 },
+};
+
+export const SUBSCRIPTION_NAMES = Object.keys(SUBSCRIPTIONS);
+
+// Consistent window ordering across providers: the main quota first
+// (weekly/monthly), then short session/rate-limit windows, then the rest.
+export function windowRank(label) {
+  const l = String(label).toLowerCase();
+  if (l.includes('week') || l.includes('month') || l.includes('billing')) return 0;
+  if (l.includes('session') || /^\d+h /.test(l) || l.includes('rate limit')) return 1;
+  return 2;
+}
+
+export function sortWindows(windows) {
+  return [...(windows ?? [])].sort((a, b) => windowRank(a.label) - windowRank(b.label));
+}

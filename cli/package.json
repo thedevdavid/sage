@@ -1,0 +1,28 @@
+{
+  "name": "sage-usage",
+  "version": "0.1.0",
+  "description": "Local-only usage & billing-cycle tracker for OpenAI, Anthropic (Claude) and Kimi (Moonshot) API keys.",
+  "type": "module",
+  "bin": {
+    "sage-usage": "./bin/sage.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skill"
+  ],
+  "keywords": [
+    "openai",
+    "anthropic",
+    "claude",
+    "kimi",
+    "moonshot",
+    "api-usage",
+    "billing",
+    "cli"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>sage — know your LLM usage at a glance</title>
+    <meta
+      name="description"
+      content="sage is a tiny open-source CLI + macOS menu bar app that shows subscription and API usage for Claude, Codex, Kimi Code, Cursor, OpenAI, Anthropic and Kimi. Local-only. No signup, no server, no tracking."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌿</text></svg>"
+    />
+    <script>
+      // Apply theme before first paint. Default: follow system.
+      (function () {
+        var t = localStorage.getItem('sage:theme') || 'auto';
+        var dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', dark);
+      })();
+    </script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            colors: {
+              background: 'var(--background)',
+              foreground: 'var(--foreground)',
+              card: 'var(--card)',
+              muted: 'var(--muted)',
+              'muted-foreground': 'var(--muted-foreground)',
+              primary: 'var(--primary)',
+              'primary-foreground': 'var(--primary-foreground)',
+              border: 'var(--border)',
+              claude: 'var(--claude)',
+              codex: 'var(--codex)',
+              kimi: 'var(--kimi)',
+              cursor: 'var(--cursor)',
+              ok: 'var(--ok)',
+              warn: 'var(--warn)',
+              bad: 'var(--bad)',
+            },
+          },
+        },
+      };
+    </script>
+    <style>
+      :root {
+        --background: #f7f8f5;
+        --foreground: #1c241c;
+        --card: #ffffff;
+        --muted: #ecefeb;
+        --muted-foreground: #5d6f60;
+        --primary: #2f8f57;
+        --primary-foreground: #f7f8f5;
+        --border: #dce4db;
+        --claude: #c2572f;
+        --codex: #0c7f63;
+        --kimi: #4a4ad0;
+        --cursor: #555555;
+        --ok: #2f8f57;
+        --warn: #a8770e;
+        --bad: #c9403f;
+      }
+      .dark {
+        --background: #0d100d;
+        --foreground: #e6ede4;
+        --card: #151a15;
+        --muted: #1c241c;
+        --muted-foreground: #8fa392;
+        --primary: #7fc98f;
+        --primary-foreground: #0d100d;
+        --border: #243026;
+        --claude: #d97757;
+        --codex: #10a37f;
+        --kimi: #6b6bff;
+        --cursor: #d8d8d8;
+        --ok: #7fc98f;
+        --warn: #e5c07b;
+        --bad: #e06c75;
+      }
+      .icon {
+        width: 1em;
+        height: 1em;
+        display: inline-block;
+        vertical-align: -0.125em;
+      }
+      body {
+        transition: background 0.2s ease, color 0.2s ease;
+      }
+    </style>
+  </head>
+  <body class="bg-background text-foreground font-sans antialiased">
+    <main class="mx-auto flex max-w-3xl flex-col gap-14 px-5 pt-10 pb-16">
+      <nav class="flex items-center justify-between">
+        <p class="flex items-center gap-2 text-lg font-bold">
+          <svg class="icon text-primary" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M223.45,40.07a8,8,0,0,0-7.52-7.52C139.8,28.08,78.82,51,52.82,94a87.09,87.09,0,0,0-12.76,49A101.72,101.72,0,0,0,46.7,175.2a4,4,0,0,0,6.61,1.43l85-86.3a8,8,0,0,1,11.32,11.32L56.74,195.94,42.55,210.13a8.2,8.2,0,0,0-.6,11.1,8,8,0,0,0,11.71.43l16.79-16.79c14.14,6.84,28.41,10.57,42.56,11.07q1.67.06,3.33.06A86.93,86.93,0,0,0,162,203.18C205,177.18,227.93,116.21,223.45,40.07Z"/></svg> sage
+        </p>
+        <a
+          href="https://github.com/thedevdavid/sage"
+          class="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs font-medium transition-colors hover:bg-muted"
+        >
+          <svg class="icon " xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208.31,75.68A59.78,59.78,0,0,0,202.93,28,8,8,0,0,0,196,24a59.75,59.75,0,0,0-48,24H124A59.75,59.75,0,0,0,76,24a8,8,0,0,0-6.93,4,59.78,59.78,0,0,0-5.38,47.68A58.14,58.14,0,0,0,56,104v8a56.06,56.06,0,0,0,48.44,55.47A39.8,39.8,0,0,0,96,192v8H72a24,24,0,0,1-24-24A40,40,0,0,0,8,136a8,8,0,0,0,0,16,24,24,0,0,1,24,24,40,40,0,0,0,40,40H96v16a8,8,0,0,0,16,0V192a24,24,0,0,1,48,0v40a8,8,0,0,0,16,0V192a39.8,39.8,0,0,0-8.44-24.53A56.06,56.06,0,0,0,216,112v-8A58.14,58.14,0,0,0,208.31,75.68ZM200,112a40,40,0,0,1-40,40H112a40,40,0,0,1-40-40v-8a41.74,41.74,0,0,1,6.9-22.48A8,8,0,0,0,80,73.83a43.81,43.81,0,0,1,.79-33.58,43.88,43.88,0,0,1,32.32,20.06A8,8,0,0,0,119.82,64h32.35a8,8,0,0,0,6.74-3.69,43.87,43.87,0,0,1,32.32-20.06A43.81,43.81,0,0,1,192,73.83a8.09,8.09,0,0,0,1,7.65A41.72,41.72,0,0,1,200,104Z"/></svg> GitHub
+        </a>
+      </nav>
+
+      <header class="flex flex-col gap-4">
+        <h1 class="text-4xl font-bold tracking-tight">
+          Know your LLM usage<br />at a glance.
+        </h1>
+        <p class="max-w-xl text-lg text-muted-foreground">
+          A tiny open-source CLI and macOS menu bar app that tracks your
+          <strong class="text-foreground">subscriptions</strong> (Claude Max, Codex, Kimi Code, Cursor)
+          and your <strong class="text-foreground">API keys</strong> (OpenAI, Anthropic, Kimi) —
+          cycle, usage, and reset times. Everything stays on your machine.
+          No signup, no server, no database, no tracking.
+        </p>
+      </header>
+
+      <section class="flex flex-col gap-4">
+        <h2 class="text-sm font-semibold uppercase tracking-widest text-primary">How it looks</h2>
+        <figure class="flex flex-col items-center gap-2">
+          <img
+            src="assets/menubar.png"
+            alt="sage menu bar app showing subscription usage bars for Claude, Codex, Kimi Code and Cursor"
+            class="w-full max-w-xs rounded-xl border border-border"
+          />
+          <figcaption class="text-xs text-muted-foreground">macOS menu bar app</figcaption>
+        </figure>
+        <div class="overflow-hidden rounded-xl border border-border bg-card">
+          <div class="flex gap-1.5 border-b border-border px-3 py-2.5">
+            <span class="size-2.5 rounded-full bg-border"></span>
+            <span class="size-2.5 rounded-full bg-border"></span>
+            <span class="size-2.5 rounded-full bg-border"></span>
+          </div>
+          <pre class="overflow-x-auto p-4 font-mono text-xs leading-relaxed"><span class="text-claude">● <strong>claude</strong></span> <span class="text-muted-foreground">· Max (20x)</span>
+  Weekly       <span class="text-ok">████████░░░░░░░░</span> <span class="text-ok">52% left</span> <span class="text-muted-foreground">· 3d 4h</span>
+  Session (5h) <span class="text-ok">██░░░░░░░░░░░░░░</span> <span class="text-ok">87% left</span> <span class="text-muted-foreground">· 2h 10m</span>
+<span class="text-codex">● <strong>codex</strong></span> <span class="text-muted-foreground">· Pro</span>
+  Weekly              <span class="text-ok">██████░░░░░░░░░░</span> <span class="text-ok">41% left</span> <span class="text-muted-foreground">· 2026-08-08</span>
+  GPT-5.3-Codex-Spark <span class="text-ok">████████░░░░░░░░</span> <span class="text-ok">52% left</span> <span class="text-muted-foreground">· 2026-08-10</span>
+<span class="text-kimi">● <strong>kimi-code</strong></span> <span class="text-muted-foreground">· Vivace</span>
+  Weekly        <span class="text-warn">██████░░░░░░░░</span> <span class="text-warn">38% left</span> <span class="text-muted-foreground">· 2026-08-07</span>
+  5h rate limit <span class="text-ok">█░░░░░░░░░░░░░░░</span> <span class="text-ok">94% left</span> <span class="text-muted-foreground">· 4h 35m</span>
+<span class="text-cursor">● <strong>cursor</strong></span> <span class="text-muted-foreground">· Pro</span>
+  Monthly  <span class="text-warn">█████░░░░░░░░░░░</span> <span class="text-warn">34% left</span> <span class="text-muted-foreground">· 2026-08-06</span>
+
+<strong>API keys</strong>
+  openai     $12.40 spent this cycle
+  <span class="text-muted-foreground">cycle: day 3/31 · resets 2026-09-01 (28d left)</span></pre>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-4">
+        <h2 class="text-sm font-semibold uppercase tracking-widest text-primary">What it tracks</h2>
+        <div class="grid gap-8 sm:grid-cols-2">
+          <div class="flex flex-col gap-2">
+            <h3 class="text-sm font-semibold">Subscriptions — auto-detected</h3>
+            <p class="text-sm text-muted-foreground">
+              Nothing to configure. If the tool is signed in on your machine, sage reads its
+              local credentials <em>read-only</em> and shows plan, usage windows, and reset times.
+            </p>
+            <ul class="list-disc pl-5 text-sm text-muted-foreground">
+              <li><strong class="text-foreground">Claude</strong> — Max/Pro, session + weekly limits</li>
+              <li><strong class="text-foreground">Codex (ChatGPT)</strong> — plan, weekly limits, credits</li>
+              <li><strong class="text-foreground">Kimi Code</strong> — membership tier, weekly quota, rate limits</li>
+              <li><strong class="text-foreground">Cursor</strong> — plan, monthly included usage</li>
+            </ul>
+          </div>
+          <div class="flex flex-col gap-2">
+            <h3 class="text-sm font-semibold">API keys — pay-as-you-go</h3>
+            <p class="text-sm text-muted-foreground">
+              Add keys via the CLI, the app, or both (they share <code>~/.sage/</code>).
+            </p>
+            <ul class="list-disc pl-5 text-sm text-muted-foreground">
+              <li><strong class="text-foreground">Kimi (Moonshot)</strong> — account balance</li>
+              <li><strong class="text-foreground">OpenAI</strong> — key validity; spend with an admin key</li>
+              <li><strong class="text-foreground">Anthropic</strong> — key validity; spend with an admin key</li>
+            </ul>
+            <p class="text-xs text-muted-foreground">
+              No provider exposes your billing cycle, so API spend is anchored to a monthly
+              reset day you choose (<code>sage-usage cycle --set-reset-day N</code>).
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-4">
+        <h2 class="text-sm font-semibold uppercase tracking-widest text-primary">Install</h2>
+        <div class="grid gap-4">
+          <div class="rounded-xl border border-border bg-card">
+            <div class="border-b border-border px-4 py-3 text-sm font-semibold">CLI</div>
+            <pre class="overflow-x-auto p-4 font-mono text-xs">bunx sage-usage add openai
+bunx sage-usage status</pre>
+          </div>
+          <div class="rounded-xl border border-border bg-card">
+            <div class="border-b border-border px-4 py-3 text-sm font-semibold">macOS menu bar app</div>
+            <pre class="overflow-x-auto p-4 font-mono text-xs">git clone https://github.com/thedevdavid/sage
+open sage/sage.xcodeproj  # build &amp; run</pre>
+          </div>
+          <div class="rounded-xl border border-border bg-card">
+            <div class="border-b border-border px-4 py-3 text-sm font-semibold">Agent skill</div>
+            <pre class="overflow-x-auto p-4 font-mono text-xs">bunx sage-usage skill install</pre>
+            <p class="px-4 pb-3 text-xs text-muted-foreground">
+              Teaches your coding agent to answer “how much do I have left?” itself.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-4">
+        <h2 class="text-sm font-semibold uppercase tracking-widest text-primary">Local-only by design</h2>
+        <ul class="list-disc pl-5 text-sm text-muted-foreground">
+          <li>Keys live in <code>~/.sage/config.json</code> (chmod 600). Subscription credentials never leave your existing CLI/app stores — sage only reads them.</li>
+          <li>The only network calls are to the providers' own APIs. No accounts, no sync, no analytics, no dependencies.</li>
+          <li>The CLI and the menu bar app share two JSON files. That's the entire architecture.</li>
+        </ul>
+      </section>
+
+      <footer class="flex flex-col gap-4">
+        <hr class="border-border" />
+        <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+          <span>
+            <a href="https://github.com/thedevdavid/sage" class="text-primary hover:underline">GitHub</a>
+            · MIT licensed
+          </span>
+          <div class="inline-flex overflow-hidden rounded-lg border border-border" role="group" aria-label="Theme">
+            <button data-set-theme="light" type="button" class="theme-btn px-2.5 py-1.5 text-muted-foreground transition-colors hover:text-foreground" aria-label="Light theme"><svg class="icon " xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg></button>
+            <button data-set-theme="dark" type="button" class="theme-btn border-x border-border px-2.5 py-1.5 text-muted-foreground transition-colors hover:text-foreground" aria-label="Dark theme"><svg class="icon " xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg></button>
+            <button data-set-theme="auto" type="button" class="theme-btn px-2.5 py-1.5 text-muted-foreground transition-colors hover:text-foreground" aria-label="System theme"><svg class="icon " xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,40H48A24,24,0,0,0,24,64V176a24,24,0,0,0,24,24H208a24,24,0,0,0,24-24V64A24,24,0,0,0,208,40Zm8,136a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V64a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Zm-48,48a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,224Z"/></svg></button>
+          </div>
+        </div>
+      </footer>
+    </main>
+
+    <script>
+      (function () {
+        var buttons = document.querySelectorAll('[data-set-theme]');
+        var media = matchMedia('(prefers-color-scheme: dark)');
+
+        function current() {
+          return localStorage.getItem('sage:theme') || 'auto';
+        }
+        function apply() {
+          var t = current();
+          var dark = t === 'dark' || (t === 'auto' && media.matches);
+          document.documentElement.classList.toggle('dark', dark);
+          buttons.forEach(function (b) {
+            var active = b.dataset.setTheme === t;
+            b.classList.toggle('bg-primary', active);
+            b.classList.toggle('text-primary-foreground', active);
+            b.classList.toggle('text-muted-foreground', !active);
+          });
+        }
+        buttons.forEach(function (b) {
+          b.addEventListener('click', function () {
+            localStorage.setItem('sage:theme', b.dataset.setTheme);
+            apply();
+          });
+        });
+        media.addEventListener('change', apply);
+        apply();
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,399 @@
+#!/usr/bin/env bun
+import { readFileSync, copyFileSync, mkdirSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+
+import { loadConfig, saveConfig, loadCache, saveCache } from '../src/config.js';
+import { currentCycle } from '../src/cycle.js';
+import { PROVIDERS, PROVIDER_NAMES, isProvider } from '../src/providers/index.js';
+import { SUBSCRIPTIONS, SUBSCRIPTION_NAMES, sortWindows } from '../src/subscriptions/index.js';
+import { promptSecret } from '../src/prompt.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+
+const HELP = `sage-usage — local-only usage & billing-cycle tracker for LLM API keys and subscriptions
+
+Usage: sage-usage <command> [options]
+
+Commands:
+  status [--json]               Cycle + usage for API keys and subscriptions (default)
+  add <provider>                Add an API key (openai, anthropic, kimi)
+      [--key K] [--admin-key K]   (prompts securely when flags are omitted)
+  remove <provider>             Remove an API-key provider
+  usage [name] [--json]         Detailed usage for one source or all of them
+                                (names: ${PROVIDER_NAMES.join(', ')}, ${SUBSCRIPTION_NAMES.join(', ')})
+  cycle [--set-reset-day N]     Show billing cycle, or set the monthly reset day
+  skill install [--project]     Install the sage agent skill (~/.agents/skills,
+                                or ./.agents/skills with --project)
+  help                          Show this help
+  version                       Show version
+
+API keys live in ~/.sage/config.json (chmod 600).
+Subscriptions (Claude Max, ChatGPT/Codex, Kimi Code) are auto-detected from
+the CLIs installed on this machine — read-only, nothing to configure.
+No account, no telemetry, no cloud.
+`;
+
+function fail(message) {
+  console.error(`error: ${message}`);
+  process.exit(1);
+}
+
+function parseFlags(args) {
+  const flags = {};
+  const positional = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith('--')) {
+      const name = arg.slice(2);
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith('--')) {
+        flags[name] = next;
+        i++;
+      } else {
+        flags[name] = true;
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { flags, positional };
+}
+
+// --- API-key providers ---
+
+async function collectApiStatus(config, cycle, cache) {
+  const names = PROVIDER_NAMES.filter((n) => config.providers[n]);
+  const results = {};
+  await Promise.all(
+    names.map(async (name) => {
+      try {
+        const status = await PROVIDERS[name].fetchStatus(config.providers[name], cycle);
+        status.fetchedAt = new Date().toISOString();
+        cache.api[name] = status;
+        results[name] = status;
+      } catch (err) {
+        const cached = cache.api[name];
+        results[name] = cached
+          ? { ...cached, stale: true, error: err.message }
+          : { ok: false, usageAvailable: false, usage: null, note: null, error: err.message };
+      }
+    }),
+  );
+  return { results, configured: names };
+}
+
+// --- Subscriptions (auto-detected from local CLI credentials) ---
+
+async function collectSubscriptionStatus(cache) {
+  const detected = [];
+  for (const name of SUBSCRIPTION_NAMES) {
+    try {
+      if (await SUBSCRIPTIONS[name].available()) detected.push(name);
+    } catch {
+      // detection failure = not available
+    }
+  }
+
+  const results = {};
+  await Promise.all(
+    detected.map(async (name) => {
+      const sub = SUBSCRIPTIONS[name];
+      const cached = cache.subscriptions[name];
+      const age = cached?.fetchedAt ? Date.now() - new Date(cached.fetchedAt).getTime() : Infinity;
+      if (cached && age < sub.minIntervalMs) {
+        results[name] = { ...cached, windows: sortWindows(cached.windows) };
+        return;
+      }
+      try {
+        const status = await sub.fetchStatus();
+        status.fetchedAt = new Date().toISOString();
+        status.windows = sortWindows(status.windows);
+        cache.subscriptions[name] = status;
+        results[name] = status;
+      } catch (err) {
+        results[name] = cached
+          ? { ...cached, windows: sortWindows(cached.windows), stale: true, error: err.message }
+          : { kind: 'subscription', ok: false, plan: null, windows: [], credits: null, note: null, error: err.message };
+      }
+    }),
+  );
+  return { results, detected };
+}
+
+async function collectStatus() {
+  const config = loadConfig();
+  const cycle = currentCycle(config.cycleResetDay);
+  const cache = loadCache();
+  const [api, subs] = await Promise.all([
+    collectApiStatus(config, cycle, cache),
+    collectSubscriptionStatus(cache),
+  ]);
+  saveCache(cache);
+  return { cycle, api: api.results, subscriptions: subs.results, configured: api.configured, detected: subs.detected };
+}
+
+// --- formatting ---
+
+const TTY = process.stdout.isTTY;
+const ANSI = { reset: '\x1b[0m', bold: '\x1b[1m', dim: '\x1b[2m', green: '\x1b[32m', yellow: '\x1b[33m', red: '\x1b[31m' };
+const BRAND = { claude: 208, codex: 35, 'kimi-code': 63, cursor: 250 };
+const paint = (color, text) => (TTY ? ANSI[color] + text + ANSI.reset : text);
+const paint256 = (n, text) => (TTY ? `\x1b[38;5;${n}m${text}\x1b[0m` : text);
+const bold = (text) => paint('bold', text);
+const dim = (text) => paint('dim', text);
+const staleTag = (status) => (status?.stale ? ` ${paint('yellow', '· cached')}` : '');
+
+// What matters at a glance: how much room is LEFT.
+function usageBar(usedPercent, width = 16) {
+  const used = Math.min(100, Math.max(0, Number(usedPercent) || 0));
+  const left = 100 - used;
+  const filled = Math.round((used / 100) * width);
+  const color = left <= 10 ? 'red' : left <= 35 ? 'yellow' : 'green';
+  return paint(color, '█'.repeat(filled) + '░'.repeat(width - filled));
+}
+
+function formatUsage(status) {
+  if (!status) return 'no data yet — run `sage-usage status` online once';
+  if (status.error) return paint('red', `error: ${status.error}`);
+  if (!status.ok) return 'invalid key';
+  const u = status.usage;
+  if (u && u.spent != null) return `$${u.spent.toFixed(2)} spent this cycle`;
+  if (u && u.balance != null) return `${u.balance} ${u.currency} balance`;
+  return status.note ?? 'no usage data';
+}
+
+function formatReset(resetsAt) {
+  if (!resetsAt) return '';
+  const date = new Date(resetsAt);
+  const diffMs = date.getTime() - Date.now();
+  if (diffMs <= 0) return 'resets soon';
+  const hours = Math.floor(diffMs / 3_600_000);
+  const minutes = Math.round((diffMs % 3_600_000) / 60_000);
+  if (hours >= 48) return date.toISOString().slice(0, 10);
+  if (hours >= 1) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
+
+function cleanLabel(label) {
+  return String(label).replace('(all models)', '').trim();
+}
+
+function printSubscription(name, status) {
+  const brand = BRAND[name] ?? 15;
+  const cached = status?.stale ? ` ${paint('yellow', '· cached')}` : '';
+  console.log(`${paint256(brand, '●')} ${paint256(brand, bold(name))}${status?.plan ? dim(` · ${status.plan}`) : ''}${cached}`);
+  if (!status) {
+    console.log(`  ${dim('no data yet')}`);
+    return;
+  }
+  if (status.error && !(status.windows ?? []).length) {
+    console.log(`  ${paint('red', status.error)}`);
+    return;
+  }
+  const windows = status.windows ?? [];
+  const labelWidth = Math.max(8, ...windows.map((w) => cleanLabel(w.label).length));
+  for (const w of windows) {
+    const left = Math.max(0, Math.round(100 - (Number(w.usedPercent) || 0)));
+    const reset = formatReset(w.resetsAt);
+    console.log(
+      `  ${cleanLabel(w.label).padEnd(labelWidth)} ${usageBar(w.usedPercent)} ${String(left + '% left').padStart(8)}${reset ? dim(` · ${reset}`) : ''}`,
+    );
+  }
+  if (status.credits?.balance != null) console.log(`  ${'credits'.padEnd(12)} $${status.credits.balance}`);
+  if (status.credits?.used != null) {
+    console.log(`  ${'extra usage'.padEnd(12)} $${status.credits.used}${status.credits.limit != null ? `/$${status.credits.limit}` : ''}`);
+  }
+}
+
+function printStatus({ cycle, api, subscriptions, configured, detected }) {
+  if (configured.length === 0 && detected.length === 0) {
+    console.log('No API keys configured and no subscriptions detected.');
+    console.log('Add a key:  sage-usage add openai   (or anthropic, kimi)');
+    console.log('Subscriptions appear automatically once Claude Code, Codex, or Kimi Code is signed in.');
+    return;
+  }
+  for (const name of detected) {
+    printSubscription(name, subscriptions[name]);
+  }
+  if (configured.length > 0) {
+    if (detected.length > 0) console.log();
+    console.log(bold('API keys'));
+    for (const name of configured) {
+      console.log(`  ${name.padEnd(10)} ${formatUsage(api[name])}${staleTag(api[name])}`);
+    }
+    console.log(dim(`  cycle: day ${cycle.dayOfCycle}/${cycle.daysInCycle} · resets ${cycle.end.slice(0, 10)} (${cycle.daysLeft}d left)`));
+  }
+}
+
+// Minimal spinner so live fetches feel instant (TTY only).
+function startSpinner(text = 'fetching usage') {
+  if (!TTY) return () => {};
+  const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+  let i = 0;
+  const id = setInterval(() => {
+    process.stderr.write(`\r${dim(frames[i++ % frames.length] + ' ' + text + '…')}`);
+  }, 80);
+  return () => {
+    clearInterval(id);
+    process.stderr.write(`\r${' '.repeat(text.length + 6)}\r`);
+  };
+}
+
+function printJson({ cycle, api, subscriptions }) {
+  console.log(JSON.stringify({ cycle, api, subscriptions }, null, 2));
+}
+
+const ALL_NAMES = [...PROVIDER_NAMES, ...SUBSCRIPTION_NAMES];
+
+const COMMANDS = {
+  async status({ flags }) {
+    const stop = flags.json ? () => {} : startSpinner();
+    const data = await collectStatus();
+    stop();
+    if (flags.json) printJson(data);
+    else printStatus(data);
+  },
+
+  async add({ positional, flags }) {
+    const [name] = positional;
+    if (!name || !isProvider(name)) fail(`unknown provider "${name ?? ''}" — use one of: ${PROVIDER_NAMES.join(', ')}`);
+
+    const apiKey = flags.key ?? (await promptSecret(`API key for ${name}: `));
+    if (!apiKey) fail('no API key provided');
+
+    const providerConfig = { apiKey };
+    const adminKey = flags['admin-key'] ?? (await promptSecret(`Admin key for ${name} (optional, Enter to skip): `));
+    if (adminKey) providerConfig.adminKey = adminKey;
+
+    const config = loadConfig();
+    config.providers[name] = { ...config.providers[name], ...providerConfig };
+    saveConfig(config);
+
+    console.log(`validating ${name} key...`);
+    try {
+      const cycle = currentCycle(config.cycleResetDay);
+      const status = await PROVIDERS[name].fetchStatus(config.providers[name], cycle);
+      const cache = loadCache();
+      status.fetchedAt = new Date().toISOString();
+      cache.api[name] = status;
+      saveCache(cache);
+      console.log(`${name} added · ${formatUsage(status)}`);
+    } catch (err) {
+      console.log(`${name} saved, but validation failed: ${err.message}`);
+      console.log('The key is stored; `sage-usage status` will retry.');
+    }
+  },
+
+  async remove({ positional }) {
+    const [name] = positional;
+    if (!name || !isProvider(name)) fail(`unknown provider "${name ?? ''}" — use one of: ${PROVIDER_NAMES.join(', ')}`);
+    const config = loadConfig();
+    if (!config.providers[name]) fail(`${name} is not configured`);
+    delete config.providers[name];
+    saveConfig(config);
+    const cache = loadCache();
+    delete cache.api[name];
+    saveCache(cache);
+    console.log(`${name} removed`);
+  },
+
+  async usage({ positional, flags }) {
+    const [name] = positional;
+    if (name && !ALL_NAMES.includes(name)) {
+      fail(`unknown source "${name}" — use one of: ${ALL_NAMES.join(', ')}`);
+    }
+    const stop = flags.json ? () => {} : startSpinner();
+    const data = await collectStatus();
+    stop();
+    if (flags.json) {
+      if (!name) {
+        printJson(data);
+        return;
+      }
+      const status = data.api[name] ?? data.subscriptions[name] ?? null;
+      printJson({ cycle: data.cycle, [name]: status });
+      return;
+    }
+    if (name) {
+      const isApi = isProvider(name);
+      const status = data.api[name] ?? data.subscriptions[name];
+      if (isApi && !data.configured.includes(name)) fail(`${name} is not configured — run: sage-usage add ${name}`);
+      if (!isApi && !data.detected.includes(name)) fail(`${name} was not detected on this machine`);
+      if (isApi) {
+        console.log(`${name}: ${formatUsage(status)}`);
+        if (status?.note) console.log(dim(`note: ${status.note}`));
+      } else {
+        printSubscription(name, status);
+      }
+      return;
+    }
+    printStatus(data);
+  },
+
+  async cycle({ flags }) {
+    const config = loadConfig();
+    if (flags['set-reset-day'] !== undefined) {
+      const day = Number(flags['set-reset-day']);
+      if (!Number.isInteger(day) || day < 1 || day > 31) fail('reset day must be an integer between 1 and 31');
+      config.cycleResetDay = day;
+      saveConfig(config);
+      console.log(`cycle reset day set to ${day}`);
+      return;
+    }
+    const cycle = currentCycle(config.cycleResetDay);
+    if (flags.json) {
+      printJson(cycle);
+      return;
+    }
+    console.log(`reset day:   ${cycle.resetDay} of each month`);
+    console.log(`cycle start: ${cycle.start.slice(0, 10)}`);
+    console.log(`cycle end:   ${cycle.end.slice(0, 10)}`);
+    console.log(`today:       day ${cycle.dayOfCycle} of ${cycle.daysInCycle} (${cycle.daysLeft} days left)`);
+  },
+
+  async skill({ positional, flags }) {
+    if (positional[0] !== 'install') fail('usage: sage-usage skill install [--project]');
+    const source = join(ROOT, 'skill', 'sage', 'SKILL.md');
+    if (!existsSync(source)) fail(`bundled skill not found at ${source}`);
+    const targetDir = flags.project
+      ? join(process.cwd(), '.agents', 'skills', 'sage')
+      : join(homedir(), '.agents', 'skills', 'sage');
+    mkdirSync(targetDir, { recursive: true });
+    copyFileSync(source, join(targetDir, 'SKILL.md'));
+    console.log(`agent skill installed to ${join(targetDir, 'SKILL.md')}`);
+  },
+
+  async help() {
+    process.stdout.write(HELP);
+  },
+
+  async version() {
+    console.log(VERSION);
+  },
+};
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    process.stdout.write(HELP);
+    return;
+  }
+  if (args.includes('--version') || args.includes('-v')) {
+    console.log(VERSION);
+    return;
+  }
+
+  const [command = 'status', ...rest] = args;
+  const handler = COMMANDS[command];
+  if (!handler) {
+    process.stdout.write(HELP);
+    if (command !== 'status') process.exitCode = 1;
+    return;
+  }
+  await handler(parseFlags(rest));
+}
+
+main().catch((err) => fail(err.message));
