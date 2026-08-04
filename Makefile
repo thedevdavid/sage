@@ -38,5 +38,5 @@ release: ## cut a release: make release VERSION=0.1.2 (CI publishes npm + brew +
 	@git diff --quiet || { echo "working tree is dirty"; exit 1; }
 	cd cli && npm version $(VERSION) --no-git-tag-version
 	git commit -am "sage v$(VERSION)"
-	git tag v$(VERSION)
+	git tag -a v$(VERSION) -m "sage v$(VERSION)"   # annotated: --follow-tags skips lightweight tags
 	git push origin main --follow-tags
