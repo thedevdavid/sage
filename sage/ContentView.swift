@@ -108,15 +108,17 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            if !windows.isEmpty {
-                ForEach(windows, id: \.label) { window in
-                    windowRow(window)
-                }
-            } else if let error = status?.error {
+            if let error = status?.error {
+                // An error (e.g. expired session) always wins over stale
+                // cached numbers — old percentages read as live data.
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if !windows.isEmpty {
+                ForEach(windows, id: \.label) { window in
+                    windowRow(window)
+                }
             } else {
                 Text("no data yet")
                     .font(.caption)

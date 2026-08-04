@@ -189,7 +189,9 @@ function printSubscription(name, status) {
     console.log(`  ${dim('no data yet')}`);
     return;
   }
-  if (status.error && !(status.windows ?? []).length) {
+  // An error (e.g. expired session) always wins over stale cached numbers —
+  // showing old percentages reads as live data.
+  if (status.error) {
     console.log(`  ${paint('red', status.error)}`);
     return;
   }
@@ -242,8 +244,8 @@ function startSpinner(text = 'fetching usage') {
   };
 }
 
-function printJson({ cycle, api, subscriptions }) {
-  console.log(JSON.stringify({ cycle, api, subscriptions }, null, 2));
+function printJson(payload) {
+  console.log(JSON.stringify(payload, null, 2));
 }
 
 const ALL_NAMES = [...PROVIDER_NAMES, ...SUBSCRIPTION_NAMES];
@@ -253,7 +255,7 @@ const COMMANDS = {
     const stop = flags.json ? () => {} : startSpinner();
     const data = await collectStatus();
     stop();
-    if (flags.json) printJson(data);
+    if (flags.json) printJson({ cycle: data.cycle, api: data.api, subscriptions: data.subscriptions });
     else printStatus(data);
   },
 
@@ -310,7 +312,7 @@ const COMMANDS = {
     stop();
     if (flags.json) {
       if (!name) {
-        printJson(data);
+        printJson({ cycle: data.cycle, api: data.api, subscriptions: data.subscriptions });
         return;
       }
       const status = data.api[name] ?? data.subscriptions[name] ?? null;
