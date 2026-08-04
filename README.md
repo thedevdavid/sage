@@ -116,6 +116,9 @@ about API spend or cycle status — without ever reading your keys.
 
 - CLI: `bun cli/bin/sage.js --help` (Bun or Node ≥ 18, no dependencies, no build step).
 - App: `xcodebuild -project sage.xcodeproj -scheme sage -destination 'platform=macOS' build`
+  The project is kept at object format 77 (Xcode 16+) so hosted CI runners can
+  build it. If Xcode offers to upgrade the project format, decline — a newer
+  format makes the release workflow fail to open the project.
 - Site: `python3 -m http.server 8080 -d site` — one static `index.html`, no build step.
 
 ## Releasing
