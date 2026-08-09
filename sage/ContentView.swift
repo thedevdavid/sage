@@ -169,7 +169,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Nothing to show yet.")
                 .font(.subheadline)
-            Text("Add an API key with the + button, or sign in to Claude Code, Codex, or Kimi Code — subscriptions appear automatically.")
+            Text("Add an API key with the + button, or sign in to Claude Desktop, Claude Code, Codex, or Kimi Code — subscriptions appear automatically.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -229,8 +229,8 @@ struct ContentView: View {
 
     private var footer: some View {
         HStack(spacing: 16) {
-            HoverIconButton(systemName: "arrow.clockwise", help: "Refresh", disabled: store.isRefreshing) {
-                Task { await store.refresh() }
+            HoverIconButton(systemName: "arrow.clockwise", help: "Refresh now", title: "Refresh now", disabled: store.isRefreshing) {
+                Task { await store.refresh(force: true) }
             }
 
             HoverIconButton(systemName: showingAddForm ? "minus" : "plus", help: "Add API key") {
@@ -263,14 +263,23 @@ struct ContentView: View {
 struct HoverIconButton: View {
     let systemName: String
     let help: String
+    var title: String? = nil
     var disabled = false
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .frame(width: 24, height: 24)
+            Group {
+                if let title {
+                    Label(title, systemImage: systemName)
+                        .padding(.horizontal, 6)
+                } else {
+                    Image(systemName: systemName)
+                        .frame(width: 24, height: 24)
+                }
+            }
+            .frame(minHeight: 24)
                 .background(hovering && !disabled ? Color.primary.opacity(0.12) : .clear,
                             in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
@@ -280,6 +289,7 @@ struct HoverIconButton: View {
         .disabled(disabled)
         .onHover { hovering = $0 }
         .help(help)
+        .accessibilityLabel(help)
     }
 }
 

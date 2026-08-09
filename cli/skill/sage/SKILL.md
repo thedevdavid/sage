@@ -31,11 +31,13 @@ sage cycle              # cycle boundaries and days remaining
 If `sage` is not on PATH, use `bunx @thedevdavid/sage ...` instead.
 
 API-key providers live under `api` in the JSON; subscriptions (Claude Max,
-ChatGPT/Codex, Kimi Code — auto-detected from local CLI credentials) live
+ChatGPT/Codex, Kimi Code — auto-detected from local desktop/CLI sessions) live
 under `subscriptions`, each with `plan` and `windows[]` (`label`,
-`usedPercent`, `resetsAt`). If a subscription shows an "expired session"
-error, tell the user to open the respective CLI once to refresh it — sage is
-read-only and never refreshes tokens itself.
+`usedPercent`, `resetsAt`). Sage reads local provider sessions and refreshes
+only the provider tokens that can be safely rotated through their existing
+credential stores. If Claude Desktop is present, it is preferred over the
+separate Claude Code credential; if a provider still shows an expired-session
+error, report the provider's actionable recovery message.
 
 ## First run / missing provider
 

@@ -61,14 +61,14 @@ usage windows, and reset times:
   Monthly  ███████████████░  3% left · 2026-08-06
 ```
 
-Nothing to configure: if the Claude Code, Codex, or Kimi Code CLI — or the
-Cursor editor — is signed in on the machine, sage auto-detects its local
-credentials (`~/.claude` Keychain item, `~/.codex/auth.json`,
-`~/.kimi-code/credentials/kimi-code.json`, Cursor's `state.vscdb`) and queries
-the same backend endpoints those tools use. It is strictly read-only — sage
-never refreshes tokens (rotation would race the tools). If a session expires,
-sage tells you to open the respective tool once to refresh it. Env overrides:
-`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`, `KIMI_CODE_API_KEY`.
+Nothing to configure: sage auto-detects local sessions from Claude Desktop
+(its encrypted `Cookies` database and Keychain safe-storage item), Claude
+Code, Codex, Kimi Code, or Cursor. It queries the same backend endpoints those
+tools use. Claude Desktop is preferred when it is running, so Claude Max does
+not require a separate Claude Code login. Expiring Kimi Code access tokens are
+refreshed through Kimi Code's existing local OAuth credential store; no tool or
+browser is opened. Env overrides: `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`,
+`KIMI_CODE_API_KEY`.
 
 ## CLI commands
 
@@ -100,7 +100,8 @@ open sage.xcodeproj   # build & run (macOS 26+, Xcode 26+)
 
 A leaf appears in your menu bar with cycle progress and per-provider usage.
 Add keys directly from the app ("Add key" → paste, validates on save) or from
-the CLI — both share `~/.sage/`. It refreshes every 15 minutes.
+the CLI — both share `~/.sage/`. It refreshes every 15 minutes, and the
+**Refresh now** button forces an immediate pull from every detected source.
 
 ## Agent skill
 

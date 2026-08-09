@@ -19,6 +19,7 @@ skill: ## install the agent skill into this project (./.agents/skills/sage)
 	$(CLI) skill install --project
 
 test: ## offline CLI smoke test in a sandboxed HOME (no keys touched)
+	bun test cli/test/subscriptions.test.js
 	@rm -rf /tmp/sage-test && mkdir -p /tmp/sage-test
 	HOME=/tmp/sage-test $(CLI) cycle
 	HOME=/tmp/sage-test $(CLI) cycle --set-reset-day 15
@@ -33,7 +34,7 @@ test: ## offline CLI smoke test in a sandboxed HOME (no keys touched)
 	@rm -rf /tmp/sage-test
 	@echo "smoke test OK"
 
-release: ## cut a release: make release VERSION=0.1.2 (CI publishes npm + brew + app)
+release: ## cut a release: make release VERSION=0.1.3 (CI publishes npm + brew + app)
 	@test -n "$(VERSION)" || { echo "usage: make release VERSION=0.1.2"; exit 1; }
 	@git diff --quiet || { echo "working tree is dirty"; exit 1; }
 	cd cli && npm version $(VERSION) --no-git-tag-version

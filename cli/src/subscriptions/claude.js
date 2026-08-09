@@ -5,13 +5,13 @@ import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { httpJson } from '../http.js';
 import { throwIfExpired, rethrowIfUnauthorized } from '../util.js';
+import { fetchClaudeDesktopStatus, readClaudeDesktopCookies } from './claude-desktop.js';
 
 const execFileP = promisify(execFile);
 const EXPIRED_ERROR = 'Claude Code session expired — open Claude Code once to refresh it';
 
 // Claude Code stores OAuth credentials in the macOS Keychain (service
 // "Claude Code-credentials") or ~/.claude/.credentials.json on Linux.
-// We only ever READ the access token — never refresh (rotation races).
 async function readCredentials() {
   if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
     return { accessToken: process.env.CLAUDE_CODE_OAUTH_TOKEN };
@@ -49,10 +49,10 @@ function planName(oauth) {
 }
 
 export async function available() {
-  return (await readCredentials()) !== null;
+  return (await readClaudeDesktopCookies()) !== null || (await readCredentials()) !== null;
 }
 
-export async function fetchStatus() {
+async function fetchClaudeCodeStatus() {
   const oauth = await readCredentials();
   if (!oauth) throw new Error('no Claude Code credentials found (is Claude Code installed and signed in?)');
   throwIfExpired(Number(oauth.expiresAt) || null, EXPIRED_ERROR);
@@ -116,4 +116,21 @@ export async function fetchStatus() {
     credits,
     note: null,
   };
+}
+
+export async function fetchStatus() {
+  if (await readClaudeDesktopCookies()) {
+    try {
+      return await fetchClaudeDesktopStatus();
+    } catch (err) {
+      if (err.status === 401 || err.status === 403) {
+        if (err.status === 403) {
+          throw new Error('Claude Desktop request was blocked — try Refresh now');
+        }
+        throw new Error('Claude Desktop session expired — open Claude Desktop once to refresh it');
+      }
+      throw err;
+    }
+  }
+  return fetchClaudeCodeStatus();
 }

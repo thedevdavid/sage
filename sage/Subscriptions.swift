@@ -3,10 +3,12 @@
 //  sage
 //
 //  Subscription usage (Claude Max, ChatGPT/Codex, Kimi Code), auto-detected
-//  from the CLIs installed on this Mac. Read-only: we never refresh tokens.
+//  from the local desktop apps and CLIs installed on this Mac. Session refresh
+//  stays inside each provider's existing local credential store.
 //
 
 import Foundation
+import CommonCrypto
 
 // MARK: - Helpers
 
@@ -35,6 +37,203 @@ nonisolated func isoFromUnix(_ value: Any?) -> String? {
 
 nonisolated func number(_ value: Any?) -> Double? {
     (value as? Double) ?? (value as? Int).map(Double.init) ?? (value as? String).flatMap(Double.init)
+}
+
+nonisolated func commandOutput(_ executable: String, arguments: [String], timeout: TimeInterval = 5) -> Data? {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: executable)
+    task.arguments = arguments
+    let pipe = Pipe()
+    task.standardOutput = pipe
+    task.standardError = FileHandle.nullDevice
+    guard (try? task.run()) != nil else { return nil }
+    let deadline = Date().addingTimeInterval(timeout)
+    while task.isRunning && Date() < deadline { usleep(50_000) }
+    if task.isRunning {
+        task.terminate()
+        return nil
+    }
+    guard task.terminationStatus == 0 else { return nil }
+    return pipe.fileHandleForReading.readDataToEndOfFile()
+}
+
+nonisolated func dataFromHex(_ value: String) -> Data? {
+    guard value.count.isMultiple(of: 2) else { return nil }
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(value.count / 2)
+    var index = value.startIndex
+    while index < value.endIndex {
+        let next = value.index(index, offsetBy: 2)
+        guard let byte = UInt8(value[index..<next], radix: 16) else { return nil }
+        bytes.append(byte)
+        index = next
+    }
+    return Data(bytes)
+}
+
+nonisolated func printableString(_ data: Data) -> String? {
+    guard data.allSatisfy({ $0 >= 0x20 && $0 <= 0x7e }) else { return nil }
+    return String(data: data, encoding: .utf8)
+}
+
+// MARK: - Claude Desktop session
+
+nonisolated func claudeDesktopCookieDB() -> URL {
+    homeDir("Library", "Application Support", "Claude", "Cookies")
+}
+
+nonisolated func decryptClaudeDesktopCookie(_ encrypted: Data, safeStoragePassword: String) -> String? {
+    guard encrypted.prefix(3) == Data("v10".utf8) else { return nil }
+    let password = Data(safeStoragePassword.utf8)
+    let salt = Data("saltysalt".utf8)
+    var key = [UInt8](repeating: 0, count: kCCKeySizeAES128)
+    let keyLength = key.count
+    let deriveStatus = password.withUnsafeBytes { passwordBytes in
+        salt.withUnsafeBytes { saltBytes in
+            key.withUnsafeMutableBytes { keyBytes in
+                CCKeyDerivationPBKDF(
+                    CCPBKDFAlgorithm(kCCPBKDF2),
+                    passwordBytes.baseAddress?.assumingMemoryBound(to: CChar.self),
+                    password.count,
+                    saltBytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                    salt.count,
+                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1),
+                    1003,
+                    keyBytes.bindMemory(to: UInt8.self).baseAddress,
+                    keyLength)
+            }
+        }
+    }
+    guard deriveStatus == kCCSuccess else { return nil }
+
+    let body = Data(encrypted.dropFirst(3))
+    let iv = Data(repeating: 0x20, count: kCCBlockSizeAES128)
+    var output = Data(repeating: 0, count: body.count + kCCBlockSizeAES128)
+    let outputCapacity = output.count
+    var moved = 0
+    let decryptStatus = output.withUnsafeMutableBytes { outputBytes in
+        body.withUnsafeBytes { bodyBytes in
+            key.withUnsafeBytes { keyBytes in
+                iv.withUnsafeBytes { ivBytes in
+                    CCCrypt(
+                        CCOperation(kCCDecrypt),
+                        CCAlgorithm(kCCAlgorithmAES),
+                        CCOptions(kCCOptionPKCS7Padding),
+                        keyBytes.baseAddress,
+                        key.count,
+                        ivBytes.baseAddress,
+                        bodyBytes.baseAddress,
+                        body.count,
+                        outputBytes.baseAddress,
+                        outputCapacity,
+                        &moved)
+                }
+            }
+        }
+    }
+    guard decryptStatus == kCCSuccess else { return nil }
+    output = Data(output.prefix(moved))
+    if let value = printableString(output) { return value }
+    return printableString(Data(output.dropFirst(32)))
+}
+
+nonisolated func claudeDesktopCookies() -> [String: String]? {
+    guard FileManager.default.fileExists(atPath: claudeDesktopCookieDB().path),
+          let passwordData = commandOutput("/usr/bin/security", arguments: [
+              "find-generic-password", "-s", "Claude Safe Storage", "-a", "Claude Key", "-w",
+          ]),
+          let password = String(data: passwordData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !password.isEmpty else { return nil }
+
+    let query = """
+    SELECT name, hex(encrypted_value), value
+    FROM cookies
+    WHERE host_key LIKE '%claude.ai'
+      AND (length(encrypted_value) > 0 OR length(value) > 0);
+    """
+    guard let data = commandOutput("/usr/bin/sqlite3", arguments: [
+        "-readonly", "-separator", "\t", claudeDesktopCookieDB().path, query,
+    ]), let output = String(data: data, encoding: .utf8) else { return nil }
+
+    var cookies: [String: String] = [:]
+    for line in output.split(separator: "\n", omittingEmptySubsequences: true) {
+        let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+        guard let name = fields.first else { continue }
+        let encrypted = fields.count > 1 ? String(fields[1]) : ""
+        let plaintext = fields.count > 2 ? String(fields[2]) : ""
+        let value = dataFromHex(encrypted).flatMap { decryptClaudeDesktopCookie($0, safeStoragePassword: password) }
+            ?? (plaintext.isEmpty ? nil : plaintext)
+        if let value, !value.isEmpty { cookies[String(name)] = value }
+    }
+    let sessionNames = ["sessionKey", "sessionKeyV3", "sessionKeyLC", "sessionKeyV3LC"]
+    return sessionNames.contains(where: { cookies[$0] != nil }) ? cookies : nil
+}
+
+nonisolated func claudeDesktopPlan(_ organization: [String: Any]?) -> String? {
+    let tier = (organization?["rate_limit_tier"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let multiplier: String? = if let range = tier.range(of: #"(\d+x)"#, options: .regularExpression) {
+        String(tier[range])
+    } else {
+        nil
+    }
+    if tier.localizedCaseInsensitiveContains("max") { return multiplier.map { "Max (\($0))" } ?? "Max" }
+    if tier.localizedCaseInsensitiveContains("pro") { return multiplier.map { "Pro (\($0))" } ?? "Pro" }
+    if tier.localizedCaseInsensitiveContains("team") { return "Team" }
+    if tier.localizedCaseInsensitiveContains("enterprise") { return "Enterprise" }
+    if let billing = organization?["billing_type"] as? String, !billing.isEmpty { return billing.capitalized }
+    return nil
+}
+
+nonisolated func parseClaudeDesktopUsage(_ data: [String: Any], organization: [String: Any]?) -> ProviderStatus {
+    var windows: [UsageWindow] = []
+    for (key, label) in [("five_hour", "Session (5h)"), ("seven_day", "Weekly (all models)"),
+                         ("seven_day_opus", "Weekly (Opus)"), ("seven_day_sonnet", "Weekly (Sonnet)")] {
+        if let window = data[key] as? [String: Any], let used = number(window["utilization"]) {
+            windows.append(UsageWindow(label: label, usedPercent: used, resetsAt: window["resets_at"] as? String))
+        }
+    }
+    if windows.isEmpty {
+        for limit in data["limits"] as? [[String: Any]] ?? [] {
+            if let used = number(limit["percent"]) {
+                windows.append(UsageWindow(label: limit["kind"] as? String ?? "Limit",
+                                           usedPercent: used, resetsAt: limit["resets_at"] as? String))
+            }
+        }
+    }
+
+    var credits: CreditsInfo?
+    if let extra = data["extra_usage"] as? [String: Any], extra["is_enabled"] as? Bool == true {
+        credits = CreditsInfo(balance: nil, used: extra["used_credits"].map { "\($0)" },
+                              limit: extra["monthly_limit"].map { "\($0)" },
+                              currency: extra["currency"] as? String ?? "USD")
+    }
+    return ProviderStatus(ok: true, usageAvailable: true, usage: nil, note: nil, error: nil,
+                          fetchedAt: nil, kind: "subscription", plan: claudeDesktopPlan(organization),
+                          windows: windows, credits: credits)
+}
+
+nonisolated func fetchClaudeDesktopSubscription() async throws -> ProviderStatus {
+    guard let cookies = claudeDesktopCookies(), let organizationID = cookies["lastActiveOrg"] else {
+        throw ProviderError.http(0, "no active Claude Desktop session found")
+    }
+    let headers = [
+        "Cookie": cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; "),
+        "Accept": "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://claude.ai/",
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
+    ]
+    let usage: [String: Any]
+    do {
+        usage = (try await httpJSON(URL(string: "https://claude.ai/api/organizations/\(organizationID)/usage")!, headers: headers)) as? [String: Any] ?? [:]
+    } catch ProviderError.http(401, _) {
+        throw ProviderError.http(401, "Claude Desktop session expired — open Claude Desktop once to refresh it")
+    } catch ProviderError.http(403, _) {
+        throw ProviderError.http(403, "Claude Desktop request was blocked — try Refresh now")
+    }
+    let organizations = (try? await httpJSON(URL(string: "https://claude.ai/api/organizations")!, headers: headers)) as? [[String: Any]] ?? []
+    let organization = organizations.first { ($0["uuid"] as? String) == organizationID }
+    return parseClaudeDesktopUsage(usage, organization: organization)
 }
 
 // MARK: - Claude (Claude Code Max/Pro)
@@ -72,10 +271,13 @@ nonisolated func claudeCredentials() -> [String: Any]? {
 }
 
 nonisolated func claudeAvailable() -> Bool {
-    claudeCredentials() != nil
+    claudeDesktopCookies() != nil || claudeCredentials() != nil
 }
 
 nonisolated func fetchClaudeSubscription() async throws -> ProviderStatus {
+    if claudeDesktopCookies() != nil {
+        return try await fetchClaudeDesktopSubscription()
+    }
     guard let oauth = claudeCredentials(), let token = oauth["accessToken"] as? String else {
         throw ProviderError.http(0, "no Claude Code credentials found")
     }
@@ -190,12 +392,25 @@ nonisolated func fetchCodexSubscription() async throws -> ProviderStatus {
 
 // MARK: - Kimi Code (membership)
 
-nonisolated func kimiCodeCredentials() -> (token: String, expiresAt: Double?)? {
-    if let env = ProcessInfo.processInfo.environment["KIMI_CODE_API_KEY"], !env.isEmpty { return (env, nil) }
+struct KimiCodeCredentials {
+    let token: String
+    let refreshToken: String?
+    let expiresAt: Double?
+    let path: URL?
+}
+
+nonisolated func kimiCodeCredentials() -> KimiCodeCredentials? {
+    if let env = ProcessInfo.processInfo.environment["KIMI_CODE_API_KEY"], !env.isEmpty {
+        return KimiCodeCredentials(token: env, refreshToken: nil, expiresAt: nil, path: nil)
+    }
     for dir in [".kimi-code", ".kimi"] {
-        if let creds = readJSONFile(homeDir(dir, "credentials", "kimi-code.json")),
+        let path = homeDir(dir, "credentials", "kimi-code.json")
+        if let creds = readJSONFile(path),
            let token = creds["access_token"] as? String {
-            return (token, number(creds["expires_at"]))
+            return KimiCodeCredentials(token: token,
+                                       refreshToken: creds["refresh_token"] as? String,
+                                       expiresAt: number(creds["expires_at"]).map { $0 * 1000 },
+                                       path: path)
         }
     }
     return nil
@@ -209,6 +424,65 @@ nonisolated func kimiCodeAvailable() -> Bool {
     kimiCodeToken() != nil
 }
 
+nonisolated func kimiCodeIdentity() -> (version: String, deviceID: String?) {
+    let install = readJSONFile(homeDir(".kimi-code", "updates", "install.json"))
+    let version = ((install?["lastSuccess"] as? [String: Any])?["version"] as? String) ?? "unknown"
+    let deviceID = try? String(contentsOf: homeDir(".kimi-code", "device_id"), encoding: .utf8)
+    let trimmedDeviceID = deviceID?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (version, trimmedDeviceID.flatMap { $0.isEmpty ? nil : $0 })
+}
+
+nonisolated func formEncoded(_ values: [String: String]) -> Data? {
+    var components = URLComponents()
+    components.queryItems = values.map { URLQueryItem(name: $0.key, value: $0.value) }
+    return components.percentEncodedQuery?.data(using: .utf8)
+}
+
+nonisolated func refreshKimiCodeCredentials(_ credentials: KimiCodeCredentials) async throws -> KimiCodeCredentials {
+    guard let refreshToken = credentials.refreshToken, let path = credentials.path else {
+        throw ProviderError.http(401, "Kimi Code session expired — sign in to Kimi Code once to refresh it")
+    }
+    let identity = kimiCodeIdentity()
+    var headers = [
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "application/json",
+        "User-Agent": "Kimi Code CLI/\(identity.version)",
+        "X-Msh-Platform": "kimi_code_cli",
+        "X-Msh-Version": identity.version,
+        "X-Msh-Device-Name": ProcessInfo.processInfo.hostName,
+        "X-Msh-Device-Model": "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+        "X-Msh-Os-Version": ProcessInfo.processInfo.operatingSystemVersionString,
+    ]
+    if let deviceID = identity.deviceID { headers["X-Msh-Device-Id"] = deviceID }
+    let body = formEncoded([
+        "client_id": "17e5f671-d194-4dfb-9706-5516cb48c098",
+        "grant_type": "refresh_token",
+        "refresh_token": refreshToken,
+    ])
+    guard let body else { throw ProviderError.http(401, "Kimi Code token refresh could not be encoded") }
+    let json = try await httpJSON(URL(string: "https://auth.kimi.com/api/oauth/token")!, headers: headers,
+                                  method: "POST", body: body, contentType: "application/x-www-form-urlencoded")
+    guard let response = json as? [String: Any], let accessToken = response["access_token"] as? String,
+          !accessToken.isEmpty, let expiresIn = number(response["expires_in"]), expiresIn > 0 else {
+        throw ProviderError.http(401, "Kimi Code token refresh response was incomplete")
+    }
+    let nextRefreshToken = (response["refresh_token"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? refreshToken
+    var updated = readJSONFile(path) ?? [:]
+    updated["access_token"] = accessToken
+    updated["refresh_token"] = nextRefreshToken
+    updated["expires_at"] = Date().timeIntervalSince1970 + expiresIn
+    updated["expires_in"] = expiresIn
+    updated["scope"] = response["scope"] ?? updated["scope"] ?? "kimi-code"
+    updated["token_type"] = response["token_type"] ?? updated["token_type"] ?? "Bearer"
+    if let data = try? JSONSerialization.data(withJSONObject: updated, options: [.prettyPrinted, .sortedKeys]) {
+        try? data.write(to: path, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+    }
+    return KimiCodeCredentials(token: accessToken, refreshToken: nextRefreshToken,
+                               expiresAt: (Date().timeIntervalSince1970 + expiresIn) * 1000,
+                               path: path)
+}
+
 nonisolated func kimiWindowLabel(_ window: [String: Any]?) -> String {
     guard let duration = number(window?["duration"]) else { return "Rate limit" }
     let unit = window?["timeUnit"] as? String ?? ""
@@ -218,13 +492,7 @@ nonisolated func kimiWindowLabel(_ window: [String: Any]?) -> String {
     return "\(Int(minutes))m rate limit"
 }
 
-nonisolated func fetchKimiCodeSubscription() async throws -> ProviderStatus {
-    guard let creds = kimiCodeCredentials() else {
-        throw ProviderError.http(0, "no Kimi Code credentials found")
-    }
-    if let expiresAt = creds.expiresAt, expiresAt < Date().timeIntervalSince1970 {
-        throw ProviderError.http(401, "Kimi Code session expired (tokens last ~1h) — run any kimi command once to refresh it")
-    }
+nonisolated func fetchKimiCodeUsage(_ creds: KimiCodeCredentials) async throws -> ProviderStatus {
     let token = creds.token
     let headers = ["Authorization": "Bearer \(token)", "Accept": "application/json"]
     let base = "https://api.kimi.com/coding/v1"
@@ -248,7 +516,6 @@ nonisolated func fetchKimiCodeSubscription() async throws -> ProviderStatus {
         }
     }
 
-    // Membership tier (tolerate failure — usage matters more).
     var plan: String?
     if let me = try? await httpJSON(URL(string: "\(base)/me")!, headers: headers) as? [String: Any] {
         plan = me["user_level_name"] as? String
@@ -256,6 +523,21 @@ nonisolated func fetchKimiCodeSubscription() async throws -> ProviderStatus {
 
     return ProviderStatus(ok: true, usageAvailable: true, usage: nil, note: nil, error: nil,
                           fetchedAt: nil, kind: "subscription", plan: plan, windows: windows, credits: nil)
+}
+
+nonisolated func fetchKimiCodeSubscription() async throws -> ProviderStatus {
+    guard var creds = kimiCodeCredentials() else {
+        throw ProviderError.http(0, "no Kimi Code credentials found")
+    }
+    if let expiresAt = creds.expiresAt, expiresAt < Date().timeIntervalSince1970 {
+        creds = try await refreshKimiCodeCredentials(creds)
+    }
+    do {
+        return try await fetchKimiCodeUsage(creds)
+    } catch ProviderError.http(401, _) {
+        creds = try await refreshKimiCodeCredentials(creds)
+        return try await fetchKimiCodeUsage(creds)
+    }
 }
 
 // MARK: - Cursor (editor subscription)

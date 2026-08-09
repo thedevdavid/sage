@@ -1,31 +1,7 @@
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { httpJson } from '../http.js';
-import { throwIfExpired, rethrowIfUnauthorized } from '../util.js';
+import { readKimiCodeCredentials, readKimiIdentity, refreshKimiCodeCredentials } from './kimi-auth.js';
 
 const BASE = 'https://api.kimi.com/coding/v1';
-
-// Kimi Code CLI stores OAuth tokens in ~/.kimi-code/credentials/kimi-code.json
-// (legacy: ~/.kimi/credentials/kimi-code.json). A Kimi Code API key from the
-// console also works. Read-only: we never refresh the rotating token.
-// Note: access tokens expire ~hourly; the CLI refreshes its own on use.
-async function readCredentials() {
-  if (process.env.KIMI_CODE_API_KEY) return { token: process.env.KIMI_CODE_API_KEY, expiresAt: null };
-  for (const dir of ['.kimi-code', '.kimi']) {
-    try {
-      const creds = JSON.parse(
-        await readFile(join(homedir(), dir, 'credentials', 'kimi-code.json'), 'utf8'),
-      );
-      if (creds?.access_token) {
-        return { token: creds.access_token, expiresAt: creds.expires_at ? Number(creds.expires_at) * 1000 : null };
-      }
-    } catch {
-      // try next location
-    }
-  }
-  return null;
-}
 
 function percent(used, limit) {
   const u = Number(used);
@@ -47,15 +23,11 @@ function windowLabel(window) {
 const EXPIRED_ERROR = 'Kimi Code session expired (tokens last ~1h) — run any kimi command once to refresh it';
 
 export async function available() {
-  return (await readCredentials()) !== null;
+  return (await readKimiCodeCredentials()) !== null;
 }
 
-export async function fetchStatus() {
-  const creds = await readCredentials();
-  if (!creds) throw new Error('no Kimi Code credentials found (is Kimi Code CLI installed and signed in?)');
-  throwIfExpired(creds.expiresAt, EXPIRED_ERROR);
+async function fetchUsage(creds) {
   const headers = { Authorization: `Bearer ${creds.token}`, Accept: 'application/json' };
-
   const windows = [];
   let usage;
   let me = null;
@@ -65,7 +37,8 @@ export async function fetchStatus() {
       httpJson(`${BASE}/me`, { headers }).catch(() => null),
     ]);
   } catch (err) {
-    rethrowIfUnauthorized(err, EXPIRED_ERROR);
+    if (err.status === 401) throw err;
+    throw err;
   }
 
   const weekly = percent(usage?.usage?.used, usage?.usage?.limit);
@@ -88,4 +61,26 @@ export async function fetchStatus() {
   }
 
   return { kind: 'subscription', ok: true, plan: me?.user_level_name ?? null, windows, credits: null, note: null };
+}
+
+async function refreshOrExplain(creds) {
+  if (!creds.refreshToken || !creds.path) throw new Error(EXPIRED_ERROR);
+  try {
+    return await refreshKimiCodeCredentials(creds, { identity: await readKimiIdentity() });
+  } catch (err) {
+    throw new Error(`Kimi Code session expired — Sage refresh failed: ${err.message}`);
+  }
+}
+
+export async function fetchStatus() {
+  let creds = await readKimiCodeCredentials();
+  if (!creds) throw new Error('no Kimi Code credentials found (is Kimi Code CLI installed and signed in?)');
+  if (creds.expiresAt && creds.expiresAt < Date.now()) creds = await refreshOrExplain(creds);
+  try {
+    return await fetchUsage(creds);
+  } catch (err) {
+    if (err.status !== 401) throw err;
+    creds = await refreshOrExplain(creds);
+    return fetchUsage(creds);
+  }
 }

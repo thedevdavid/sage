@@ -13,8 +13,9 @@ export function sumBuckets(data, pick) {
   return Math.round(total * 100) / 100;
 }
 
-// Subscription tokens expire; sage never refreshes them (rotation would race
-// the CLI/app that owns them), so surface a clear re-auth instruction instead.
+// Subscription providers may rotate tokens. Provider modules decide whether
+// a refresh is safe for their own local credential store before surfacing an
+// actionable re-auth instruction.
 export function throwIfExpired(expiresAtMs, message) {
   if (expiresAtMs && expiresAtMs < Date.now()) throw new Error(message);
 }

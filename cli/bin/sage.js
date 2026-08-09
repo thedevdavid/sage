@@ -32,7 +32,7 @@ Commands:
 
 API keys live in ~/.sage/config.json (chmod 600).
 Subscriptions (Claude Max, ChatGPT/Codex, Kimi Code) are auto-detected from
-the CLIs installed on this machine — read-only, nothing to configure.
+the desktop apps and CLIs installed on this machine — nothing to configure.
 No account, no telemetry, no cloud.
 `;
 
@@ -213,7 +213,7 @@ function printStatus({ cycle, api, subscriptions, configured, detected }) {
   if (configured.length === 0 && detected.length === 0) {
     console.log('No API keys configured and no subscriptions detected.');
     console.log('Add a key:  sage add openai   (or anthropic, kimi)');
-    console.log('Subscriptions appear automatically once Claude Code, Codex, or Kimi Code is signed in.');
+    console.log('Subscriptions appear automatically once Claude Desktop, Claude Code, Codex, or Kimi Code is signed in.');
     return;
   }
   // One global label column so bars and dates align across providers.

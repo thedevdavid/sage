@@ -123,13 +123,14 @@ enum ProviderError: LocalizedError {
     }
 }
 
-nonisolated func httpJSON(_ url: URL, headers: [String: String], method: String = "GET", body: Data? = nil) async throws -> Any {
+nonisolated func httpJSON(_ url: URL, headers: [String: String], method: String = "GET", body: Data? = nil,
+                          contentType: String = "application/json") async throws -> Any {
     var request = URLRequest(url: url, timeoutInterval: 10)
     request.httpMethod = method
     for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
     if let body {
         request.httpBody = body
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
     }
     let (data, response) = try await URLSession.shared.data(for: request)
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -272,7 +273,7 @@ final class SageStore {
         }
     }
 
-    func refresh() async {
+    func refresh(force: Bool = false) async {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
@@ -304,7 +305,7 @@ final class SageStore {
         var newSubscriptions = subscriptionStatuses
         for name in detectedSubscriptions {
             // Honor the per-source minimum fetch interval.
-            if let cached = newSubscriptions[name], let fetchedAt = cached.fetchedAt,
+            if !force, let cached = newSubscriptions[name], let fetchedAt = cached.fetchedAt,
                let date = Self.parseISO(fetchedAt),
                Date().timeIntervalSince(date) < (Self.subscriptionMinInterval[name] ?? 60) {
                 continue
