@@ -125,10 +125,10 @@ about API spend or cycle status — without ever reading your keys.
 ## Releasing
 
 ```bash
-make release VERSION=0.1.2
+make release VERSION=0.1.4
 ```
 
-That bumps `cli/package.json`, commits, tags `v0.1.2` and pushes. The tag
+That bumps `cli/package.json`, commits, tags `v0.1.4` and pushes. The tag
 triggers `.github/workflows/release.yml`, which does the rest on a macOS
 runner: smoke-tests the CLI, builds and zips the app, creates the GitHub
 release, publishes to npm (trusted publishing — no token stored), and commits

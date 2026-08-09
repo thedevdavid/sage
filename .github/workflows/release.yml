@@ -2,7 +2,7 @@ name: Release
 
 # Tag a version and everything ships: GitHub release + app zip, npm package,
 # and the homebrew formula/cask bumped in thedevdavid/homebrew-tap.
-#   make release VERSION=0.1.3
+#   make release VERSION=0.1.4
 
 on:
   push:
@@ -87,6 +87,7 @@ jobs:
       - name: Build macOS app
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [ "$SIGN_IDENTITY" = "-" ]; then
             sign_args=(CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= )
@@ -100,9 +101,18 @@ jobs:
           xcodebuild -project sage.xcodeproj -scheme sage -configuration Release \
             -destination 'platform=macOS' -derivedDataPath build-release \
             CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER= "${sign_args[@]}" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             build
+          app=build-release/Build/Products/Release/sage.app
+          app_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          app_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")
+          if [ "$app_version" != "$VERSION" ]; then
+            echo "app bundle version $app_version does not match tag version $VERSION" >&2
+            exit 1
+          fi
+          test -n "$app_build" || { echo "app bundle build number is empty" >&2; exit 1; }
           ditto -c -k --sequesterRsrc --keepParent \
-            build-release/Build/Products/Release/sage.app sage.app.zip
+            "$app" sage.app.zip
 
       - name: Notarize and staple
         env:
