@@ -34,8 +34,8 @@ test: ## offline CLI smoke test in a sandboxed HOME (no keys touched)
 	@rm -rf /tmp/sage-test
 	@echo "smoke test OK"
 
-release: ## cut a release: make release VERSION=0.1.4 (CI publishes npm + brew + app)
-	@test -n "$(VERSION)" || { echo "usage: make release VERSION=0.1.4"; exit 1; }
+release: ## cut a release: make release VERSION=0.1.5 (CI publishes npm + brew + app)
+	@test -n "$(VERSION)" || { echo "usage: make release VERSION=0.1.5"; exit 1; }
 	@git diff --quiet || { echo "working tree is dirty"; exit 1; }
 	cd cli && npm version $(VERSION) --no-git-tag-version
 	git commit -am "sage v$(VERSION)"

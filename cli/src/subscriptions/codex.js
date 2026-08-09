@@ -80,7 +80,11 @@ export async function fetchStatus() {
   if (secondary) windows.push(secondary);
   for (const extra of data?.additional_rate_limits ?? []) {
     const w = windowFrom(extra?.rate_limit?.secondary_window ?? extra?.rate_limit?.primary_window, extra?.limit_name);
-    if (w) windows.push(w);
+    if (!w) continue;
+    const model = extra?.model_name ?? extra?.model?.display_name ?? extra?.limit_name ?? null;
+    if (model) w.category = 'model';
+    else w.category = 'rate';
+    windows.push(w);
   }
 
   return {

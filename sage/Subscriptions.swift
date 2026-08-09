@@ -184,22 +184,100 @@ nonisolated func claudeDesktopPlan(_ organization: [String: Any]?) -> String? {
     return nil
 }
 
-nonisolated func parseClaudeDesktopUsage(_ data: [String: Any], organization: [String: Any]?) -> ProviderStatus {
+nonisolated func modelLabel(_ value: [String: Any], fallback: String?) -> String? {
+    if let scope = value["scope"] as? [String: Any],
+       let model = scope["model"] as? [String: Any],
+       let name = model["display_name"] as? String, !name.isEmpty { return name }
+    if let model = value["model"] as? [String: Any],
+       let name = model["display_name"] as? String, !name.isEmpty { return name }
+    if let name = value["model_name"] as? String, !name.isEmpty { return name }
+    if let name = value["model"] as? String, !name.isEmpty { return name }
+    return fallback
+}
+
+nonisolated func modelLabelFromKey(_ key: String) -> String {
+    let raw = key
+        .replacingOccurrences(of: "seven_day_", with: "")
+        .replacingOccurrences(of: "model_limit_", with: "")
+    let parts = raw.split { $0 == "_" || $0 == "-" }
+    let label = parts.map { part in
+        part.prefix(1).uppercased() + part.dropFirst()
+    }.joined(separator: " ")
+    return label.isEmpty ? "Model" : label
+}
+
+nonisolated func parseClaudeModelLimit(_ value: [String: Any], fallback: String) -> UsageWindow? {
+    guard let used = number(value["utilization"] ?? value["used_percent"] ?? value["percent"]) else { return nil }
+    let label = modelLabel(value, fallback: fallback) ?? fallback
+    return UsageWindow(label: label, usedPercent: used, resetsAt: value["resets_at"] as? String ?? value["reset_at"] as? String,
+                       category: "model")
+}
+
+nonisolated func parseRateLimit(_ value: [String: Any], fallback: String?) -> UsageWindow? {
+    let detail = value["detail"] as? [String: Any] ?? value
+    let limit = number(detail["limit"] ?? value["capacity"])
+    let remaining = number(detail["remaining"])
+    let directUsed = number(detail["utilization"] ?? detail["used_percent"] ?? detail["percent"])
+    let used = directUsed ?? ((limit != nil && remaining != nil && limit! > 0)
+                              ? ((limit! - remaining!) / limit! * 1000).rounded() / 10
+                              : nil)
+    guard limit != nil || remaining != nil || used != nil else { return nil }
+    return UsageWindow(label: value["name"] as? String ?? value["label"] as? String ?? value["kind"] as? String ?? fallback ?? "Rate limit",
+                       usedPercent: used,
+                       resetsAt: detail["resets_at"] as? String ?? detail["reset_at"] as? String,
+                       category: "rate",
+                       limit: limit,
+                       remaining: remaining,
+                       unit: value["unit"] as? String ?? detail["unit"] as? String)
+}
+
+nonisolated func parseClaudeUsageLimits(_ data: [String: Any]) -> [UsageWindow] {
     var windows: [UsageWindow] = []
-    for (key, label) in [("five_hour", "Session (5h)"), ("seven_day", "Weekly (all models)"),
-                         ("seven_day_opus", "Weekly (Opus)"), ("seven_day_sonnet", "Weekly (Sonnet)")] {
+    for (key, label) in [("five_hour", "Session (5h)"), ("seven_day", "Weekly (all models)")] {
         if let window = data[key] as? [String: Any], let used = number(window["utilization"]) {
             windows.append(UsageWindow(label: label, usedPercent: used, resetsAt: window["resets_at"] as? String))
         }
     }
-    if windows.isEmpty {
-        for limit in data["limits"] as? [[String: Any]] ?? [] {
-            if let used = number(limit["percent"]) {
-                windows.append(UsageWindow(label: limit["kind"] as? String ?? "Limit",
-                                           usedPercent: used, resetsAt: limit["resets_at"] as? String))
-            }
+
+    for (key, value) in data {
+        guard key.hasPrefix("seven_day_"), key != "seven_day_opus", key != "seven_day_sonnet",
+              let value = value as? [String: Any],
+              let parsed = parseClaudeModelLimit(value, fallback: modelLabelFromKey(key)) else { continue }
+        windows.append(parsed)
+    }
+    if let values = data["model_limits"] as? [[String: Any]] {
+        windows.append(contentsOf: values.compactMap { parseClaudeModelLimit($0, fallback: "Model") })
+    }
+    for (key, value) in [("seven_day_opus", data["seven_day_opus"]), ("seven_day_sonnet", data["seven_day_sonnet"])] {
+        if let value = value as? [String: Any],
+           let parsed = parseClaudeModelLimit(value, fallback: modelLabelFromKey(key)),
+           !windows.contains(where: { $0.label == parsed.label }) {
+            windows.append(parsed)
         }
     }
+    if let values = data["rate_limits"] as? [[String: Any]] {
+        windows.append(contentsOf: values.compactMap { parseRateLimit($0, fallback: nil) })
+    }
+    if let values = data["rate_limits"] as? [String: Any] {
+        windows.append(contentsOf: values.compactMap { key, raw in
+            guard let value = raw as? [String: Any] else { return nil }
+            return parseRateLimit(value, fallback: modelLabelFromKey(key))
+        })
+    }
+    for limit in data["limits"] as? [[String: Any]] ?? [] {
+        let model = modelLabel(limit, fallback: nil)
+        let label = model ?? limit["kind"] as? String ?? "Limit"
+        if let used = number(limit["percent"] ?? limit["utilization"]) {
+            windows.append(UsageWindow(label: label, usedPercent: used,
+                                       resetsAt: limit["resets_at"] as? String ?? limit["reset_at"] as? String,
+                                       category: model == nil ? nil : "model"))
+        }
+    }
+    return windows
+}
+
+nonisolated func parseClaudeDesktopUsage(_ data: [String: Any], organization: [String: Any]?) -> ProviderStatus {
+    let windows = parseClaudeUsageLimits(data)
 
     var credits: CreditsInfo?
     if let extra = data["extra_usage"] as? [String: Any], extra["is_enabled"] as? Bool == true {
@@ -298,13 +376,7 @@ nonisolated func fetchClaudeSubscription() async throws -> ProviderStatus {
     }
     let data = json as? [String: Any] ?? [:]
 
-    var windows: [UsageWindow] = []
-    for (key, label) in [("five_hour", "Session (5h)"), ("seven_day", "Weekly (all models)"),
-                         ("seven_day_opus", "Weekly (Opus)"), ("seven_day_sonnet", "Weekly (Sonnet)")] {
-        if let w = data[key] as? [String: Any], let used = number(w["utilization"]) {
-            windows.append(UsageWindow(label: label, usedPercent: used, resetsAt: w["resets_at"] as? String))
-        }
-    }
+    let windows = parseClaudeUsageLimits(data)
 
     var plan: String? = (oauth["subscriptionType"] as? String)?.capitalized
     if let tier = oauth["rateLimitTier"] as? String,
@@ -374,7 +446,15 @@ nonisolated func fetchCodexSubscription() async throws -> ProviderStatus {
         let rl = extra["rate_limit"] as? [String: Any]
         if let w = codexWindow(rl?["secondary_window"] as? [String: Any] ?? rl?["primary_window"] as? [String: Any],
                                label: extra["limit_name"] as? String) {
-            windows.append(w)
+            if let model = extra["model_name"] as? String ?? (extra["model"] as? [String: Any])?["display_name"] as? String ?? extra["limit_name"] as? String {
+                var modelWindow = w
+                modelWindow.category = "model"
+                windows.append(modelWindow)
+            } else {
+                var rateWindow = w
+                rateWindow.category = "rate"
+                windows.append(rateWindow)
+            }
         }
     }
 
@@ -484,12 +564,12 @@ nonisolated func refreshKimiCodeCredentials(_ credentials: KimiCodeCredentials) 
 }
 
 nonisolated func kimiWindowLabel(_ window: [String: Any]?) -> String {
-    guard let duration = number(window?["duration"]) else { return "Rate limit" }
+    guard let duration = number(window?["duration"]) else { return "Limit" }
     let unit = window?["timeUnit"] as? String ?? ""
     let minutes = unit.contains("SECOND") ? duration / 60 : duration
-    if minutes >= 60 * 24 * 7 { return "Weekly rate limit" }
-    if minutes >= 60 { return "\(Int(minutes / 60))h rate limit" }
-    return "\(Int(minutes))m rate limit"
+    if minutes >= 60 * 24 * 7 { return "Weekly" }
+    if minutes >= 60 { return "\(Int(minutes / 60))h" }
+    return "\(Int(minutes))m"
 }
 
 nonisolated func fetchKimiCodeUsage(_ creds: KimiCodeCredentials) async throws -> ProviderStatus {
@@ -509,11 +589,25 @@ nonisolated func fetchKimiCodeUsage(_ creds: KimiCodeCredentials) async throws -
     }
     for entry in usage["limits"] as? [[String: Any]] ?? [] {
         let detail = entry["detail"] as? [String: Any]
-        if let used = number(detail?["used"]), let limit = number(detail?["limit"]), limit > 0 {
-            windows.append(UsageWindow(label: kimiWindowLabel(entry["window"] as? [String: Any]),
-                                       usedPercent: (used / limit * 1000).rounded() / 10,
-                                       resetsAt: (detail?["resetTime"] ?? detail?["reset_at"]) as? String))
-        }
+        let limit = number(detail?["limit"])
+        let remaining = number(detail?["remaining"])
+        let used = number(detail?["used"]) ?? (limit.flatMap { l in remaining.map { l - $0 } })
+        guard let usedPercent = used.flatMap({ used in limit.flatMap { limit in limit > 0 ? (used / limit * 1000).rounded() / 10 : nil } })
+                ?? (limit != nil || remaining != nil ? 0 : nil) else { continue }
+        let model = modelLabel(entry, fallback: nil)
+        windows.append(UsageWindow(label: model ?? kimiWindowLabel(entry["window"] as? [String: Any]),
+                                   usedPercent: usedPercent,
+                                   resetsAt: (detail?["resetTime"] ?? detail?["reset_at"]) as? String,
+                                   category: model == nil ? "rate" : "model",
+                                   limit: limit, remaining: remaining,
+                                   unit: detail?["unit"] as? String ?? "requests"))
+    }
+    if let parallel = usage["parallel"] as? [String: Any], let limit = number(parallel["limit"]) {
+        let remaining = number(parallel["remaining"]) ?? limit
+        let usedPercent = limit > 0 ? ((limit - remaining) / limit * 1000).rounded() / 10 : 0
+        windows.append(UsageWindow(label: "Concurrency", usedPercent: usedPercent, resetsAt: nil,
+                                   category: "rate", limit: limit, remaining: remaining,
+                                   unit: "concurrent requests"))
     }
 
     var plan: String?

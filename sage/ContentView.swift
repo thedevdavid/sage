@@ -97,6 +97,9 @@ struct ContentView: View {
     private func subscriptionRow(_ name: String) -> some View {
         let status = store.subscriptionStatuses[name]
         let windows = status?.windows ?? []
+        let quotaWindows = windows.filter { $0.category != "model" && $0.category != "rate" }
+        let modelLimits = windows.filter { $0.category == "model" }
+        let rateLimits = windows.filter { $0.category == "rate" }
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Circle().fill(brandColor(name)).frame(width: 7, height: 7)
@@ -116,8 +119,24 @@ struct ContentView: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             } else if !windows.isEmpty {
-                ForEach(windows, id: \.label) { window in
+                ForEach(quotaWindows, id: \.label) { window in
                     windowRow(window)
+                }
+                if !modelLimits.isEmpty {
+                    Text("Model limits")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(modelLimits, id: \.label) { window in
+                        windowRow(window)
+                    }
+                }
+                if !rateLimits.isEmpty {
+                    Text("Rate limits")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(rateLimits, id: \.label) { window in
+                        rateWindowRow(window)
+                    }
                 }
             } else {
                 Text("no data yet")
@@ -149,6 +168,39 @@ struct ContentView: View {
                 .frame(width: 56, alignment: .trailing)
                 .lineLimit(1)
         }
+    }
+
+    private func rateWindowRow(_ window: UsageWindow) -> some View {
+        let remaining = window.remaining.map { formatLimitNumber($0) }
+        let limit = window.limit.map { formatLimitNumber($0) }
+        let value: String = if let remaining, let limit {
+            "\(remaining)/\(limit) \(window.unit ?? "requests")"
+        } else if let limit {
+            "\(limit) \(window.unit ?? "requests")"
+        } else {
+            "\(Int(max(0, 100 - (window.usedPercent ?? 0))))% left"
+        }
+        return HStack(spacing: 8) {
+            Text(window.label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 104, alignment: .leading)
+                .lineLimit(1)
+            Text(value)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Text(SageStore.resetText(window.resetsAt) ?? "")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(width: 56, alignment: .trailing)
+                .lineLimit(1)
+        }
+    }
+
+    private func formatLimitNumber(_ value: Double) -> String {
+        value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
     }
 
     private func usageBar(used: Double, color: Color) -> some View {

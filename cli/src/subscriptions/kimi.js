@@ -13,11 +13,11 @@ function percent(used, limit) {
 function windowLabel(window) {
   const duration = Number(window?.duration);
   const unit = window?.timeUnit ?? '';
-  if (!Number.isFinite(duration)) return 'Rate limit';
+  if (!Number.isFinite(duration)) return 'Limit';
   const minutes = unit.includes('SECOND') ? duration / 60 : duration;
-  if (minutes >= 60 * 24 * 7) return `Weekly rate limit`;
-  if (minutes >= 60) return `${Math.round(minutes / 60)}h rate limit`;
-  return `${Math.round(minutes)}m rate limit`;
+  if (minutes >= 60 * 24 * 7) return 'Weekly';
+  if (minutes >= 60) return `${Math.round(minutes / 60)}h`;
+  return `${Math.round(minutes)}m`;
 }
 
 const EXPIRED_ERROR = 'Kimi Code session expired (tokens last ~1h) — run any kimi command once to refresh it';
@@ -26,9 +26,61 @@ export async function available() {
   return (await readKimiCodeCredentials()) !== null;
 }
 
+function parseKimiUsage(usage, me) {
+  const windows = [];
+
+  const weekly = percent(usage?.usage?.used, usage?.usage?.limit);
+  if (weekly !== null) {
+    windows.push({
+      label: usage.usage.name ?? 'Weekly',
+      usedPercent: weekly,
+      resetsAt: usage.usage.resetTime ?? usage.usage.reset_at ?? null,
+    });
+  }
+  for (const entry of usage?.limits ?? []) {
+    const model = entry?.model?.display_name ?? entry?.model_name ?? entry?.model ?? null;
+    const limit = Number(entry?.detail?.limit);
+    const remaining = Number(entry?.detail?.remaining);
+    const directUsed = Number(entry?.detail?.used);
+    const used = Number.isFinite(directUsed)
+      ? directUsed
+      : Number.isFinite(limit) && Number.isFinite(remaining)
+        ? limit - remaining
+        : null;
+    const usedPercent = used !== null ? percent(used, limit) : null;
+    if (usedPercent === null && !Number.isFinite(limit) && !Number.isFinite(remaining)) continue;
+    const row = {
+      label: model ?? windowLabel(entry?.window),
+      usedPercent: usedPercent ?? 0,
+      resetsAt: entry?.detail?.resetTime ?? entry?.detail?.reset_at ?? null,
+      category: model ? 'model' : 'rate',
+    };
+    if (Number.isFinite(limit)) row.limit = limit;
+    if (Number.isFinite(remaining)) row.remaining = remaining;
+    row.unit = entry?.detail?.unit ?? 'requests';
+    windows.push(row);
+  }
+
+  const parallelLimit = Number(usage?.parallel?.limit);
+  if (Number.isFinite(parallelLimit)) {
+    const parallelRemaining = Number(usage?.parallel?.remaining);
+    const remaining = Number.isFinite(parallelRemaining) ? parallelRemaining : parallelLimit;
+    windows.push({
+      label: 'Concurrency',
+      usedPercent: percent(parallelLimit - remaining, parallelLimit) ?? 0,
+      resetsAt: null,
+      category: 'rate',
+      limit: parallelLimit,
+      remaining,
+      unit: 'concurrent requests',
+    });
+  }
+
+  return { kind: 'subscription', ok: true, plan: me?.user_level_name ?? null, windows, credits: null, note: null };
+}
+
 async function fetchUsage(creds) {
   const headers = { Authorization: `Bearer ${creds.token}`, Accept: 'application/json' };
-  const windows = [];
   let usage;
   let me = null;
   try {
@@ -40,27 +92,7 @@ async function fetchUsage(creds) {
     if (err.status === 401) throw err;
     throw err;
   }
-
-  const weekly = percent(usage?.usage?.used, usage?.usage?.limit);
-  if (weekly !== null) {
-    windows.push({
-      label: usage.usage.name ?? 'Weekly',
-      usedPercent: weekly,
-      resetsAt: usage.usage.resetTime ?? usage.usage.reset_at ?? null,
-    });
-  }
-  for (const entry of usage?.limits ?? []) {
-    const used = percent(entry?.detail?.used, entry?.detail?.limit);
-    if (used !== null) {
-      windows.push({
-        label: windowLabel(entry?.window),
-        usedPercent: used,
-        resetsAt: entry?.detail?.resetTime ?? entry?.detail?.reset_at ?? null,
-      });
-    }
-  }
-
-  return { kind: 'subscription', ok: true, plan: me?.user_level_name ?? null, windows, credits: null, note: null };
+  return parseKimiUsage(usage, me);
 }
 
 async function refreshOrExplain(creds) {

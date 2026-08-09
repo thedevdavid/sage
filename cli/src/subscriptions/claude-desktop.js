@@ -111,28 +111,37 @@ function planName(organization) {
 
 export function parseClaudeDesktopUsage(data, organization) {
   const windows = [];
-  for (const [key, label] of [
-    ['five_hour', 'Session (5h)'],
-    ['seven_day', 'Weekly (all models)'],
-    ['seven_day_opus', 'Weekly (Opus)'],
-    ['seven_day_sonnet', 'Weekly (Sonnet)'],
-  ]) {
-    const used = Number(data?.[key]?.utilization);
+  const modelNames = new Map([
+    ['seven_day_opus', 'Opus'],
+    ['seven_day_sonnet', 'Sonnet'],
+  ]);
+  for (const [key, label] of [['five_hour', 'Session (5h)'], ['seven_day', 'Weekly (all models)'], ...modelNames]) {
+    const value = data?.[key];
+    const used = Number(value?.utilization);
+    if (!Number.isFinite(used)) continue;
+    windows.push({ label: label ?? key, usedPercent: used, resetsAt: value?.resets_at ?? null, ...(modelNames.has(key) ? { category: 'model' } : {}) });
+  }
+  for (const [key, value] of Object.entries(data ?? {})) {
+    if (!key.startsWith('seven_day_') || modelNames.has(key) || !value || typeof value !== 'object') continue;
+    const used = Number(value.utilization);
     if (Number.isFinite(used)) {
-      windows.push({ label, usedPercent: used, resetsAt: data[key].resets_at ?? null });
+      const label = key.slice('seven_day_'.length).replace(/[_-]+/g, ' ').replace(/\b\w/g, (part) => part.toUpperCase());
+      windows.push({ label, usedPercent: used, resetsAt: value.resets_at ?? null, category: 'model' });
     }
   }
-  if (Array.isArray(data?.limits) && windows.length === 0) {
-    for (const limit of data.limits) {
-      const used = Number(limit?.percent);
-      if (Number.isFinite(used)) {
-        windows.push({
-          label: limit?.scope?.model?.display_name ?? limit?.kind ?? 'limit',
-          usedPercent: used,
-          resetsAt: limit?.resets_at ?? null,
-        });
-      }
-    }
+  for (const value of data?.model_limits ?? []) {
+    const model = value?.scope?.model?.display_name ?? value?.model_name ?? value?.model;
+    const used = Number(value?.utilization ?? value?.percent);
+    if (model && Number.isFinite(used)) windows.push({ label: model, usedPercent: used, resetsAt: value?.resets_at ?? null, category: 'model' });
+  }
+  for (const value of data?.rate_limits ?? []) {
+    const detail = value?.detail ?? value;
+    const limit = Number(detail?.limit);
+    const remaining = Number(detail?.remaining);
+    const used = Number(detail?.used_percent ?? detail?.utilization);
+    const usedPercent = Number.isFinite(used) ? used : Number.isFinite(limit) && Number.isFinite(remaining) && limit > 0 ? ((limit - remaining) / limit) * 100 : null;
+    if (usedPercent === null && !Number.isFinite(limit) && !Number.isFinite(remaining)) continue;
+    windows.push({ label: value?.name ?? value?.label ?? 'Rate limit', usedPercent: usedPercent ?? 0, resetsAt: detail?.resets_at ?? detail?.reset_at ?? null, category: 'rate', ...(Number.isFinite(limit) ? { limit } : {}), ...(Number.isFinite(remaining) ? { remaining } : {}), unit: value?.unit ?? detail?.unit ?? 'requests' });
   }
 
   let credits = null;

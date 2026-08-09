@@ -181,6 +181,30 @@ function cleanLabel(label) {
   return String(label).replace('(all models)', '').trim();
 }
 
+function formatLimitNumber(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return null;
+  return Number.isInteger(number) ? String(number) : number.toFixed(1).replace(/\.0$/, '');
+}
+
+function printRateLimitRows(rows, labelWidth) {
+  if (!rows.length) return;
+  console.log(`  ${dim('Rate limits')}`);
+  for (const row of rows) {
+    const label = cleanLabel(row.label).padEnd(labelWidth);
+    const remaining = formatLimitNumber(row.remaining);
+    const limit = formatLimitNumber(row.limit);
+    const unit = row.unit ?? 'requests';
+    const value = remaining !== null && limit !== null
+      ? `${remaining}/${limit} ${unit}`
+      : limit !== null
+        ? `${limit} ${unit}`
+        : `${Math.max(0, Math.round(100 - (Number(row.usedPercent) || 0)))}% left`;
+    const reset = formatReset(row.resetsAt);
+    console.log(`    ${label} ${value}${reset ? dim(` · ${reset}`) : ''}`);
+  }
+}
+
 function printSubscription(name, status, labelWidth) {
   const brand = BRAND[name] ?? 15;
   const cached = status?.stale ? ` ${paint('yellow', '· cached')}` : '';
@@ -196,13 +220,26 @@ function printSubscription(name, status, labelWidth) {
     return;
   }
   const windows = status.windows ?? [];
-  for (const w of windows) {
+  const quotaWindows = windows.filter((window) => window.category !== 'model' && window.category !== 'rate');
+  for (const w of quotaWindows) {
     const left = Math.max(0, Math.round(100 - (Number(w.usedPercent) || 0)));
     const reset = formatReset(w.resetsAt);
     console.log(
       `  ${cleanLabel(w.label).padEnd(labelWidth)} ${usageBar(w.usedPercent)} ${String(left + '% left').padStart(8)}${reset ? dim(` · ${reset}`) : ''}`,
     );
   }
+  const modelLimits = windows.filter((window) => window.category === 'model');
+  if (modelLimits.length) {
+    console.log(`  ${dim('Model limits')}`);
+    for (const w of modelLimits) {
+      const left = Math.max(0, Math.round(100 - (Number(w.usedPercent) || 0)));
+      const reset = formatReset(w.resetsAt);
+      console.log(
+        `    ${cleanLabel(w.label).padEnd(labelWidth)} ${usageBar(w.usedPercent)} ${String(left + '% left').padStart(8)}${reset ? dim(` · ${reset}`) : ''}`,
+      );
+    }
+  }
+  printRateLimitRows(windows.filter((window) => window.category === 'rate'), labelWidth);
   if (status.credits?.balance != null) console.log(`  ${'credits'.padEnd(12)} $${status.credits.balance}`);
   if (status.credits?.used != null) {
     console.log(`  ${'extra usage'.padEnd(12)} $${status.credits.used}${status.credits.limit != null ? `/$${status.credits.limit}` : ''}`);

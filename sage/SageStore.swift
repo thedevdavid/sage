@@ -32,6 +32,10 @@ struct UsageWindow: Codable {
     var label: String
     var usedPercent: Double?
     var resetsAt: String?
+    var category: String? = nil
+    var limit: Double? = nil
+    var remaining: Double? = nil
+    var unit: String? = nil
 }
 
 struct CreditsInfo: Codable {

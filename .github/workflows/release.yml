@@ -2,7 +2,7 @@ name: Release
 
 # Tag a version and everything ships: GitHub release + app zip, npm package,
 # and the homebrew formula/cask bumped in thedevdavid/homebrew-tap.
-#   make release VERSION=0.1.4
+#   make release VERSION=0.1.5
 
 on:
   push:
