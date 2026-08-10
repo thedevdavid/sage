@@ -231,6 +231,17 @@ nonisolated func parseRateLimit(_ value: [String: Any], fallback: String?) -> Us
                        unit: value["unit"] as? String ?? detail["unit"] as? String)
 }
 
+// The usage API's `limits` list repeats the primary buckets under raw kinds
+// ("session" ≈ five_hour, "weekly_all" ≈ seven_day). Map those aliases to a
+// canonical bucket so each limit is shown once.
+nonisolated func claudeBucketKey(_ label: String) -> String {
+    switch label.lowercased() {
+    case "session", "five_hour", "session (5h)": return "session"
+    case "weekly", "weekly_all", "seven_day", "weekly (all models)": return "weekly"
+    default: return label.lowercased()
+    }
+}
+
 nonisolated func parseClaudeUsageLimits(_ data: [String: Any]) -> [UsageWindow] {
     var windows: [UsageWindow] = []
     for (key, label) in [("five_hour", "Session (5h)"), ("seven_day", "Weekly (all models)")] {
@@ -268,6 +279,16 @@ nonisolated func parseClaudeUsageLimits(_ data: [String: Any]) -> [UsageWindow] 
         let model = modelLabel(limit, fallback: nil)
         let label = model ?? limit["kind"] as? String ?? "Limit"
         if let used = number(limit["percent"] ?? limit["utilization"]) {
+            // Skip entries that duplicate a bucket or model already collected.
+            let duplicate = windows.contains { existing in
+                if let model {
+                    return existing.category == "model"
+                        && existing.label.caseInsensitiveCompare(model) == .orderedSame
+                }
+                return existing.category == nil
+                    && claudeBucketKey(existing.label) == claudeBucketKey(label)
+            }
+            if duplicate { continue }
             windows.append(UsageWindow(label: label, usedPercent: used,
                                        resetsAt: limit["resets_at"] as? String ?? limit["reset_at"] as? String,
                                        category: model == nil ? nil : "model"))

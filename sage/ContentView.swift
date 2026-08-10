@@ -339,6 +339,10 @@ struct HoverIconButton: View {
         .buttonStyle(.plain)
         .foregroundStyle(disabled ? .tertiary : .primary)
         .disabled(disabled)
+        // Icon buttons in a menu bar popover should never show AppKit's key
+        // focus ring — the popover otherwise auto-focuses the first enabled
+        // one (the + button) on open.
+        .focusEffectDisabled()
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)
@@ -362,6 +366,7 @@ struct HoverMenuButton<Content: View>: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
+        .focusEffectDisabled()
         .onHover { hovering = $0 }
     }
 }
