@@ -20,8 +20,8 @@ Four pieces, one shared local store (the website is just this product's page):
 ## Install
 
 ```bash
-brew install thedevdavid/tap/sage          # CLI
-brew install --cask thedevdavid/tap/sage   # macOS menu bar app
+brew install thedevdavid/tap/sage              # CLI
+brew install --cask thedevdavid/tap/sage-app   # macOS menu bar app
 ```
 
 Or without Homebrew: run the CLI straight from npm
@@ -106,7 +106,7 @@ sage version                       show version
 ## macOS menu bar app
 
 ```bash
-brew install --cask thedevdavid/tap/sage
+brew install --cask thedevdavid/tap/sage-app
 ```
 
 A leaf appears in your menu bar with subscription windows and per-provider

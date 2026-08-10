@@ -177,7 +177,7 @@ jobs:
             -e "s|^  sha256 \".*\"|  sha256 \"$tarball_sha\"|" Formula/sage.rb
           sed -i '' \
             -e "s|^  version \".*\"|  version \"$VERSION\"|" \
-            -e "s|^  sha256 \".*\"|  sha256 \"$zip_sha\"|" Casks/sage.rb
+            -e "s|^  sha256 \".*\"|  sha256 \"$zip_sha\"|" Casks/sage-app.rb
 
           if git diff --quiet; then
             echo "tap already up to date"
