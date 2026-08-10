@@ -12,6 +12,7 @@ node_modules/
 # copied into cli/ at publish time from the repo root
 cli/README.md
 cli/LICENSE
+cli/skill/
 
 # sage runtime data (never commit keys)
 .sage/

@@ -157,6 +157,7 @@ jobs:
             exit 0
           fi
           cp README.md LICENSE cli/
+          mkdir -p cli/skill && cp -r skills/sage cli/skill/
           cd cli && npm publish
 
       - name: Bump homebrew tap

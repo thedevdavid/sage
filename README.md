@@ -1,9 +1,10 @@
 # 🌿 sage
 
-Know your LLM API billing cycle and usage. Nothing else.
+Know your LLM usage at a glance. Nothing else.
 
-sage is a tiny, open-source, **local-only** toolkit that shows your current
-billing cycle and spend/balance for **OpenAI**, **Anthropic (Claude)**, and
+sage is a tiny, open-source, **local-only** toolkit that shows what you have
+left: **subscription** usage for Claude Max, ChatGPT (Codex), Kimi Code, and
+Cursor — plus billing-cycle spend/balance for **OpenAI**, **Anthropic**, and
 **Kimi (Moonshot)** API keys. No signup, no server, no database, no telemetry —
 everything lives in `~/.sage/` on your machine.
 
@@ -11,26 +12,58 @@ Four pieces, one shared local store (the website is just this product's page):
 
 | Piece | What it is |
 | --- | --- |
-| **CLI** (`cli/`) | Zero-dependency CLI (runs on Bun or Node): `bunx @thedevdavid/sage status` |
-| **macOS app** (`sage/`) | Menu bar app built from the included Xcode project |
-| **Agent skill** (`cli/skill/sage/`) | Teaches coding agents to answer usage questions via the CLI |
+| **CLI** (`cli/`) | Zero-dependency CLI (Bun or Node ≥ 18), on npm and Homebrew |
+| **macOS app** (`sage/`) | Menu bar app, on Homebrew and GitHub releases |
+| **Agent skill** (`skills/sage/`) | Teaches coding agents to answer usage questions via the CLI |
 | **Website** (`site/`) | This product's single-page static site |
+
+## Install
+
+```bash
+brew install thedevdavid/tap/sage          # CLI
+brew install --cask thedevdavid/tap/sage   # macOS menu bar app
+```
+
+Or without Homebrew: run the CLI straight from npm
+(`bunx @thedevdavid/sage status`), or grab `sage.app.zip` from
+[GitHub releases](https://github.com/thedevdavid/sage/releases/latest).
 
 ## Quick start
 
 ```bash
-bunx @thedevdavid/sage add openai      # or anthropic, kimi — prompts securely for your key
-bunx @thedevdavid/sage status
+sage add openai      # or anthropic, kimi — prompts securely for your key
+sage status
 ```
 
 ```
-cycle: day 12/31 · resets 2026-09-01 (19d left)
-openai     $14.20 spent this cycle
-anthropic  key valid · admin key needed for spend
-kimi       38.44 CNY balance
+● claude · Max (20x)
+  Weekly       ████████░░░░░░░░ 52% left · 3d 4h
+  Session (5h) ██░░░░░░░░░░░░░░ 87% left · 2h 10m
+● cursor · Pro
+  Monthly █████░░░░░░░░░░░ 34% left · 2026-08-06
+
+API keys
+  openai     $14.20 spent this cycle
+  kimi       38.44 CNY balance
+  cycle: day 12/31 · resets 2026-09-01 (19d left)
 ```
 
-## What each provider can report
+## Subscription tracking
+
+Nothing to configure: sage auto-detects local sessions from Claude Desktop
+(its encrypted `Cookies` database and Keychain safe-storage item), Claude
+Code, Codex, Kimi Code, or Cursor (its `state.vscdb`), and queries the same
+backend endpoints those tools use. Claude Desktop's session is preferred when
+present, so Claude Max does not require a separate Claude Code login. Expiring
+Kimi Code access tokens are refreshed through Kimi Code's existing local OAuth
+credential store; no tool or browser is opened. Env overrides:
+`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`, `KIMI_CODE_API_KEY`.
+
+You get plan name, usage windows (session/weekly/monthly), and reset times.
+An expired session shows the provider's own recovery step instead of stale
+numbers.
+
+## What each API provider can report
 
 sage never invents numbers — provider APIs differ a lot:
 
@@ -47,38 +80,18 @@ cycle to a monthly reset day you choose:
 sage cycle --set-reset-day 15
 ```
 
-## Subscription tracking
-
-Separate from API keys, sage tracks **subscription** usage — Claude Max,
-ChatGPT (Codex), Kimi Code, and Cursor — plan name, session/weekly/monthly
-usage windows, and reset times:
-
-```
-● claude · Max (20x)
-  Session (5h) ░░░░░░░░░░░░░░░░ 100% left
-  Weekly       ████████████████  0% left · 11h 22m
-● cursor · Pro
-  Monthly  ███████████████░  3% left · 2026-08-06
-```
-
-Nothing to configure: sage auto-detects local sessions from Claude Desktop
-(its encrypted `Cookies` database and Keychain safe-storage item), Claude
-Code, Codex, Kimi Code, or Cursor. It queries the same backend endpoints those
-tools use. Claude Desktop is preferred when it is running, so Claude Max does
-not require a separate Claude Code login. Expiring Kimi Code access tokens are
-refreshed through Kimi Code's existing local OAuth credential store; no tool or
-browser is opened. Env overrides: `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`,
-`KIMI_CODE_API_KEY`.
-
 ## CLI commands
 
 ```
-sage status [--json]               cycle + usage for all providers
-sage add <provider> [--key K] [--admin-key K]
-sage remove <provider>
-sage usage [provider] [--json]
-sage cycle [--set-reset-day N]
+sage status [--json]               cycle + usage for keys and subscriptions (default)
+sage add <provider>                add an API key (openai, anthropic, kimi)
+    [--key K] [--admin-key K]        prompts securely when flags are omitted
+sage remove <provider>             remove an API-key provider
+sage usage [name] [--json]         detailed usage for one source or all of them
+sage cycle [--set-reset-day N]     show billing cycle, or set the monthly reset day
 sage skill install [--project]     install the agent skill
+sage help                          show help
+sage version                       show version
 ```
 
 `--json` output is stable and agent/script-friendly.
@@ -93,19 +106,25 @@ sage skill install [--project]     install the agent skill
 ## macOS menu bar app
 
 ```bash
-open sage.xcodeproj   # build & run (macOS 26+, Xcode 26+)
+brew install --cask thedevdavid/tap/sage
 ```
 
-A leaf appears in your menu bar with cycle progress and per-provider usage.
-Add keys directly from the app ("Add key" → paste, validates on save) or from
-the CLI — both share `~/.sage/`. It refreshes every 15 minutes, and the
+A leaf appears in your menu bar with subscription windows and per-provider
+usage. Add keys directly from the app (+ button → paste, validates on save) or
+from the CLI — both share `~/.sage/`. It refreshes every 15 minutes, and the
 **Refresh now** button forces an immediate pull from every detected source.
 
 ## Agent skill
 
 ```bash
-bunx @thedevdavid/sage skill install            # → ~/.agents/skills/sage/SKILL.md
-bunx @thedevdavid/sage skill install --project  # → ./.agents/skills/sage/SKILL.md
+npx skills add thedevdavid/sage   # via skills.sh, into your agent's skill dir
+```
+
+Or via the CLI (same SKILL.md, copied to `~/.agents/skills/sage/`, or
+`./.agents/skills/sage/` with `--project`):
+
+```bash
+sage skill install [--project]
 ```
 
 Your coding agent then knows to run `sage status --json` when you ask
@@ -115,9 +134,10 @@ about API spend or cycle status — without ever reading your keys.
 
 - CLI: `bun cli/bin/sage.js --help` (Bun or Node ≥ 18, no dependencies, no build step).
 - App: `xcodebuild -project sage.xcodeproj -scheme sage -destination 'platform=macOS' build`
-  The project is kept at object format 77 (Xcode 16+) so hosted CI runners can
-  build it. If Xcode offers to upgrade the project format, decline — a newer
-  format makes the release workflow fail to open the project.
+  (macOS 26+, Xcode 26+). The project is kept at object format 77 (Xcode 16+)
+  so hosted CI runners can build it. If Xcode offers to upgrade the project
+  format, decline — a newer format makes the release workflow fail to open the
+  project.
 - Site: `python3 -m http.server 8080 -d site` — one static `index.html`, no build step.
 - Screenshots: `scripts/build-capture-window.sh` once, then
   `build/capture-window.app/Contents/MacOS/capture-window out.png --app-name sage`
@@ -128,10 +148,10 @@ about API spend or cycle status — without ever reading your keys.
 ## Releasing
 
 ```bash
-make release VERSION=0.1.5
+make release VERSION=0.1.9
 ```
 
-That bumps `cli/package.json`, commits, tags `v0.1.5` and pushes. The tag
+That bumps `cli/package.json`, commits, tags `v0.1.9` and pushes. The tag
 triggers `.github/workflows/release.yml`, which does the rest on a macOS
 runner: smoke-tests the CLI, builds and zips the app, creates the GitHub
 release, publishes to npm (trusted publishing — no token stored), and commits

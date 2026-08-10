@@ -400,8 +400,14 @@ const COMMANDS = {
 
   async skill({ positional, flags }) {
     if (positional[0] !== 'install') fail('usage: sage skill install [--project]');
-    const source = join(ROOT, 'skill', 'sage', 'SKILL.md');
-    if (!existsSync(source)) fail(`bundled skill not found at ${source}`);
+    // The npm package bundles the skill at cli/skill/; a repo checkout keeps
+    // the canonical copy at skills/ (where skills.sh discovery finds it).
+    const candidates = [
+      join(ROOT, 'skill', 'sage', 'SKILL.md'),
+      join(ROOT, '..', 'skills', 'sage', 'SKILL.md'),
+    ];
+    const source = candidates.find((p) => existsSync(p));
+    if (!source) fail(`bundled skill not found (looked in ${candidates.join(', ')})`);
     const targetDir = flags.project
       ? join(process.cwd(), '.agents', 'skills', 'sage')
       : join(homedir(), '.agents', 'skills', 'sage');
