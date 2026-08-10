@@ -121,6 +121,11 @@ about API spend or cycle status — without ever reading your keys.
   build it. If Xcode offers to upgrade the project format, decline — a newer
   format makes the release workflow fail to open the project.
 - Site: `python3 -m http.server 8080 -d site` — one static `index.html`, no build step.
+- Screenshots: `scripts/build-capture-window.sh` once, then
+  `build/capture-window.app/Contents/MacOS/capture-window out.png --app-name sage`
+  captures the menu bar popover programmatically (ScreenCaptureKit; it opens the
+  popover itself). Needs one-time Screen Recording + Accessibility permission for
+  the `capture-window` app.
 
 ## Releasing
 
