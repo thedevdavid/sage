@@ -6,7 +6,7 @@
 //
 
 import SwiftUI
-import Combine
+import Combine // Timer.publish(...).autoconnect() lives here
 
 struct ContentView: View {
     let store: SageStore

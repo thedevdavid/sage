@@ -81,17 +81,10 @@ function parseKimiUsage(usage, me) {
 
 async function fetchUsage(creds) {
   const headers = { Authorization: `Bearer ${creds.token}`, Accept: 'application/json' };
-  let usage;
-  let me = null;
-  try {
-    [usage, me] = await Promise.all([
-      httpJson(`${BASE}/usages`, { headers }),
-      httpJson(`${BASE}/me`, { headers }).catch(() => null),
-    ]);
-  } catch (err) {
-    if (err.status === 401) throw err;
-    throw err;
-  }
+  const [usage, me] = await Promise.all([
+    httpJson(`${BASE}/usages`, { headers }),
+    httpJson(`${BASE}/me`, { headers }).catch(() => null),
+  ]);
   return parseKimiUsage(usage, me);
 }
 

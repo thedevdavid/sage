@@ -1,4 +1,5 @@
 # macOS / Xcode
+.DS_Store
 DerivedData/
 xcuserdata/
 *.xcuserstate

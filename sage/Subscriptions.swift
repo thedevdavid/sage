@@ -465,17 +465,11 @@ nonisolated func fetchCodexSubscription() async throws -> ProviderStatus {
     if let w = codexWindow(rateLimit?["secondary_window"] as? [String: Any], label: nil) { windows.append(w) }
     for extra in data["additional_rate_limits"] as? [[String: Any]] ?? [] {
         let rl = extra["rate_limit"] as? [String: Any]
-        if let w = codexWindow(rl?["secondary_window"] as? [String: Any] ?? rl?["primary_window"] as? [String: Any],
+        if var w = codexWindow(rl?["secondary_window"] as? [String: Any] ?? rl?["primary_window"] as? [String: Any],
                                label: extra["limit_name"] as? String) {
-            if let model = extra["model_name"] as? String ?? (extra["model"] as? [String: Any])?["display_name"] as? String ?? extra["limit_name"] as? String {
-                var modelWindow = w
-                modelWindow.category = "model"
-                windows.append(modelWindow)
-            } else {
-                var rateWindow = w
-                rateWindow.category = "rate"
-                windows.append(rateWindow)
-            }
+            let model = extra["model_name"] as? String ?? (extra["model"] as? [String: Any])?["display_name"] as? String ?? extra["limit_name"] as? String
+            w.category = model != nil ? "model" : "rate"
+            windows.append(w)
         }
     }
 
@@ -517,12 +511,8 @@ nonisolated func kimiCodeCredentials() -> KimiCodeCredentials? {
     return nil
 }
 
-nonisolated func kimiCodeToken() -> String? {
-    kimiCodeCredentials()?.token
-}
-
 nonisolated func kimiCodeAvailable() -> Bool {
-    kimiCodeToken() != nil
+    kimiCodeCredentials() != nil
 }
 
 nonisolated func kimiCodeIdentity() -> (version: String, deviceID: String?) {

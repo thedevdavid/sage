@@ -44,7 +44,7 @@ struct CreditsInfo: Codable {
     var limit: String?
     var currency: String?
 
-    init(balance: String?, used: String?, limit: String?, currency: String?) {
+    nonisolated init(balance: String?, used: String?, limit: String?, currency: String?) {
         self.balance = balance
         self.used = used
         self.limit = limit

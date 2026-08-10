@@ -12,7 +12,7 @@
 //  captures the window with SCScreenshotManager.
 //
 //  Usage:
-//    capture-window <output.png> [--app-name <name>] [--timeout <seconds>]
+//    capture-window <output.png> [--app-name <name>] [--timeout <seconds>] [--radius <points>]
 //    capture-window --list [--app-name <name>]
 //
 //  Build & package (must run as an .app so macOS attributes Screen Recording /

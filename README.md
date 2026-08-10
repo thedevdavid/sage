@@ -7,7 +7,7 @@ billing cycle and spend/balance for **OpenAI**, **Anthropic (Claude)**, and
 **Kimi (Moonshot)** API keys. No signup, no server, no database, no telemetry —
 everything lives in `~/.sage/` on your machine.
 
-Three ways to use it, one shared local store:
+Four pieces, one shared local store (the website is just this product's page):
 
 | Piece | What it is |
 | --- | --- |
@@ -89,8 +89,6 @@ sage skill install [--project]     install the agent skill
   the CLI and the menu bar app (you can add keys from either).
 - `~/.sage/cache.json` — last successful fetch per provider, so the menu bar
   app and offline runs still show something (marked as cached).
-- The web tool stores the same data in your browser's `localStorage` instead
-  (`sage:config` / `sage:cache`) — it never touches the filesystem.
 
 ## macOS menu bar app
 
