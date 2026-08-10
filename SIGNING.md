@@ -79,7 +79,7 @@ Without the secrets it logs a warning, builds ad-hoc, and skips notarization.
 
 ## After the first notarized release
 
-Remove the quarantine caveat from `Casks/sage.rb` in `thedevdavid/homebrew-tap`
+Remove the quarantine caveat from `Casks/sage-app.rb` in `thedevdavid/homebrew-tap`
 — it's wrong once the app is notarized. Confirm on a machine that has never run
 the app that it opens with no warning.
 
