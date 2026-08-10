@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseClaudeDesktopUsage, decryptChromiumCookie } from '../src/subscriptions/claude-desktop.js';
 import { buildKimiRefreshRequest, refreshKimiCodeCredentials } from '../src/subscriptions/kimi-auth.js';
+import { sortWindows } from '../src/subscriptions/index.js';
 
 describe('Claude Desktop session helpers', () => {
   test('decrypts the Chromium v10 cookie payload used by Claude Desktop', () => {
@@ -90,5 +91,29 @@ describe('Kimi Code refresh helpers', () => {
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe('sortWindows', () => {
+  test('collapses the Claude API bucket aliases written by older app versions', () => {
+    // Shape of a poisoned shared cache: primary buckets plus their limits[]
+    // aliases (session, weekly_all), each reported twice.
+    const windows = sortWindows([
+      { label: 'Weekly (all models)', usedPercent: 89 },
+      { label: 'weekly_all', usedPercent: 89 },
+      { label: 'Session (5h)', usedPercent: 2 },
+      { label: 'session', usedPercent: 2 },
+      { label: 'Fable', usedPercent: 100, category: 'model' },
+    ]);
+    expect(windows.map((w) => w.label)).toEqual(['Weekly (all models)', 'Session (5h)', 'Fable']);
+  });
+
+  test('keeps distinct windows with the same rank', () => {
+    const windows = sortWindows([
+      { label: '5h', category: 'rate' },
+      { label: 'Concurrency', category: 'rate' },
+      { label: 'Weekly' },
+    ]);
+    expect(windows.map((w) => w.label)).toEqual(['Weekly', '5h', 'Concurrency']);
   });
 });
