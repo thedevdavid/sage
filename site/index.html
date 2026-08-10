@@ -94,7 +94,7 @@
     </style>
   </head>
   <body class="bg-background text-foreground font-sans antialiased">
-    <main class="mx-auto flex max-w-3xl flex-col gap-14 px-5 pt-10 pb-16">
+    <main class="mx-auto flex max-w-4xl flex-col gap-14 px-5 pt-10 pb-16">
       <nav class="flex items-center justify-between">
         <p class="flex items-center gap-2 text-lg font-bold">
           <svg class="icon text-primary" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M223.45,40.07a8,8,0,0,0-7.52-7.52C139.8,28.08,78.82,51,52.82,94a87.09,87.09,0,0,0-12.76,49A101.72,101.72,0,0,0,46.7,175.2a4,4,0,0,0,6.61,1.43l85-86.3a8,8,0,0,1,11.32,11.32L56.74,195.94,42.55,210.13a8.2,8.2,0,0,0-.6,11.1,8,8,0,0,0,11.71.43l16.79-16.79c14.14,6.84,28.41,10.57,42.56,11.07q1.67.06,3.33.06A86.93,86.93,0,0,0,162,203.18C205,177.18,227.93,116.21,223.45,40.07Z"/></svg> sage
@@ -107,29 +107,30 @@
         </a>
       </nav>
 
-      <header class="flex flex-col gap-4">
-        <h1 class="text-4xl font-bold tracking-tight">
-          Know your LLM usage<br />at a glance.
-        </h1>
-        <p class="max-w-xl text-lg text-muted-foreground">
-          A tiny open-source CLI and macOS menu bar app that tracks your
-          <strong class="text-foreground">subscriptions</strong> (Claude Max, Codex, Kimi Code, Cursor)
-          and your <strong class="text-foreground">API keys</strong> (OpenAI, Anthropic, Kimi) —
-          cycle, usage, and reset times. Everything stays on your machine.
-          No signup, no server, no database, no tracking.
-        </p>
+      <header class="-mt-10 flex flex-col items-center gap-8 sm:flex-row sm:gap-12">
+        <div class="flex flex-col gap-4">
+          <h1 class="text-4xl font-bold tracking-tight">
+            Know your LLM usage<br />at a glance.
+          </h1>
+          <p class="max-w-xl text-lg text-muted-foreground">
+            A tiny open-source CLI and macOS menu bar app that tracks your
+            <strong class="text-foreground">subscriptions</strong> (Claude Max, Codex, Kimi Code, Cursor)
+            and your <strong class="text-foreground">API keys</strong> (OpenAI, Anthropic, Kimi) —
+            cycle, usage, and reset times. Everything stays on your machine.
+            No signup, no server, no database, no tracking.
+          </p>
+        </div>
+        <picture class="shrink-0">
+          <source srcset="assets/menubar-dark.png" media="(prefers-color-scheme: dark)" />
+          <img
+            src="assets/menubar-light.png"
+            alt="sage menu bar app showing subscription usage bars for Claude, Codex, Kimi Code and Cursor"
+            class="w-72 sm:w-96"
+          />
+        </picture>
       </header>
 
       <section class="flex flex-col gap-4">
-        <h2 class="text-sm font-semibold uppercase tracking-widest text-primary">How it looks</h2>
-        <figure class="flex flex-col items-center gap-2">
-          <img
-            src="assets/menubar.png"
-            alt="sage menu bar app showing subscription usage bars for Claude, Codex, Kimi Code and Cursor"
-            class="w-full max-w-xs rounded-xl border border-border"
-          />
-          <figcaption class="text-xs text-muted-foreground">macOS menu bar app</figcaption>
-        </figure>
         <div class="overflow-hidden rounded-xl border border-border bg-card">
           <div class="flex gap-1.5 border-b border-border px-3 py-2.5">
             <span class="size-2.5 rounded-full bg-border"></span>
@@ -193,17 +194,19 @@
         <div class="grid gap-4">
           <div class="rounded-xl border border-border bg-card">
             <div class="border-b border-border px-4 py-3 text-sm font-semibold">CLI</div>
-            <pre class="overflow-x-auto p-4 font-mono text-xs">bunx @thedevdavid/sage add openai
-bunx @thedevdavid/sage status</pre>
+            <pre class="overflow-x-auto p-4 font-mono text-xs">brew install thedevdavid/tap/sage   # or run without installing: bunx @thedevdavid/sage</pre>
           </div>
           <div class="rounded-xl border border-border bg-card">
             <div class="border-b border-border px-4 py-3 text-sm font-semibold">macOS menu bar app</div>
-            <pre class="overflow-x-auto p-4 font-mono text-xs">git clone https://github.com/thedevdavid/sage
-open sage/sage.xcodeproj  # build &amp; run</pre>
+            <pre class="overflow-x-auto p-4 font-mono text-xs">brew install --cask thedevdavid/tap/sage</pre>
+            <p class="px-4 pb-3 text-xs text-muted-foreground">
+              Or grab <code>sage.app.zip</code> from
+              <a href="https://github.com/thedevdavid/sage/releases/latest" class="text-primary hover:underline">GitHub releases</a>.
+            </p>
           </div>
           <div class="rounded-xl border border-border bg-card">
             <div class="border-b border-border px-4 py-3 text-sm font-semibold">Agent skill</div>
-            <pre class="overflow-x-auto p-4 font-mono text-xs">bunx @thedevdavid/sage skill install</pre>
+            <pre class="overflow-x-auto p-4 font-mono text-xs">sage skill install</pre>
             <p class="px-4 pb-3 text-xs text-muted-foreground">
               Teaches your coding agent to answer “how much do I have left?” itself.
             </p>
@@ -212,9 +215,27 @@ open sage/sage.xcodeproj  # build &amp; run</pre>
       </section>
 
       <section class="flex flex-col gap-4">
+        <h2 class="text-sm font-semibold uppercase tracking-widest text-primary">Usage</h2>
+        <div class="rounded-xl border border-border bg-card">
+          <pre class="overflow-x-auto p-4 font-mono text-xs leading-relaxed">sage status [--json]              cycle + usage for keys and subscriptions (default)
+sage add &lt;provider&gt;               add an API key: openai, anthropic, kimi
+    [--key K] [--admin-key K]     prompts securely when flags are omitted;
+                                  spend reporting needs an admin key
+sage remove &lt;provider&gt;            remove an API-key provider
+sage usage [name] [--json]        detailed usage for one source or all:
+                                  openai, anthropic, kimi, claude, codex, kimi-code, cursor
+sage cycle [--set-reset-day N]    show billing cycle, or set the monthly reset day
+sage skill install [--project]    install the agent skill (~/.agents/skills,
+                                  or ./.agents/skills with --project)
+sage help                         show help
+sage version                      show version</pre>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-4">
         <h2 class="text-sm font-semibold uppercase tracking-widest text-primary">Local-only by design</h2>
         <ul class="list-disc pl-5 text-sm text-muted-foreground">
-          <li>Keys live in <code>~/.sage/config.json</code> (chmod 600). Subscription credentials never leave your existing CLI/app stores — sage only reads them.</li>
+          <li>Keys live in <code>~/.sage/config.json</code> (chmod 600). Subscription credentials never leave your existing CLI/app stores.</li>
           <li>The only network calls are to the providers' own APIs. No accounts, no sync, no analytics, no dependencies.</li>
           <li>The CLI and the menu bar app share two JSON files. That's the entire architecture.</li>
         </ul>
