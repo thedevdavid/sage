@@ -4,6 +4,7 @@ import * as antigravity from './antigravity.js';
 import * as gemini from './gemini.js';
 import * as kimi from './kimi.js';
 import * as cursor from './cursor.js';
+import { canonicalBucketKey } from '../util.js';
 
 // Subscription sources are auto-detected from local app/CLI credentials —
 // nothing to configure. Anthropic rate-limits its usage endpoint hard,
@@ -28,30 +29,11 @@ export function windowRank(label) {
   return 2;
 }
 
-// The Claude usage API reports its primary buckets twice — as five_hour /
-// seven_day and again in a limits list under raw kinds (session, weekly_all) —
-// and older app versions wrote those aliases into the shared cache. Collapse
-// the aliases so each limit displays once, whatever the source.
-const BUCKET_ALIASES = new Map([
-  ['session', 'session'],
-  ['five_hour', 'session'],
-  ['session (5h)', 'session'],
-  ['weekly', 'weekly'],
-  ['weekly_all', 'weekly'],
-  ['seven_day', 'weekly'],
-  ['weekly (all models)', 'weekly'],
-]);
-
-function bucketKey(label) {
-  const l = String(label).toLowerCase();
-  return BUCKET_ALIASES.get(l) ?? l;
-}
-
 export function sortWindows(windows) {
   const seen = new Set();
   return [...(windows ?? [])]
     .filter((w) => {
-      const key = `${w?.category ?? ''}:${bucketKey(w?.label)}`;
+      const key = `${w?.category ?? ''}:${canonicalBucketKey(w?.label)}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;

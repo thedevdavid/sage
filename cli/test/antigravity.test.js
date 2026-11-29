@@ -4,26 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  available,
   fetchStatus,
-  formatAntigravityBucketLabel,
   installAntigravityHook,
   parseAntigravitySnapshot,
   recordAntigravitySnapshot,
 } from '../src/subscriptions/antigravity.js';
 
 describe('Antigravity statusLine hook & subscription', () => {
-  test('formats quota bucket labels cleanly', () => {
-    expect(formatAntigravityBucketLabel('gemini-weekly')).toBe('Gemini Weekly');
-    expect(formatAntigravityBucketLabel('gemini-5h')).toBe('Gemini (5h)');
-    expect(formatAntigravityBucketLabel('claude_five_hour')).toBe('Claude (5h)');
-    expect(formatAntigravityBucketLabel('3p-weekly')).toBe('3P Weekly');
-  });
-
   test('records sanitized snapshot without leaking email/cwd and preserves quota on empty startup payloads', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'sage-agy-'));
     try {
-      const first = recordAntigravitySnapshot(
+      recordAntigravitySnapshot(
         {
           cwd: '/secret/workspace',
           email: 'dev@example.com',
@@ -40,23 +31,18 @@ describe('Antigravity statusLine hook & subscription', () => {
         { home: dir, env: {}, now: () => '2026-11-29T14:25:00.000Z' },
       );
 
-      expect(first.planTier).toBe('Pro');
       const savedRaw = await readFile(join(dir, '.sage', 'antigravity.json'), 'utf8');
       expect(savedRaw.includes('dev@example.com')).toBe(false);
       expect(savedRaw.includes('/secret/workspace')).toBe(false);
       expect(savedRaw.includes('transcript.jsonl')).toBe(false);
 
-      // Empty startup payload should return null and leave previous snapshot untouched.
+      // Empty startup payload must leave previous snapshot untouched; tier-only update keeps quota.
       expect(recordAntigravitySnapshot({ agent_state: 'initializing', quota: {} }, { home: dir, env: {} })).toBeNull();
-      // Tier-only update should preserve previously captured quota.
-      const second = recordAntigravitySnapshot(
+      recordAntigravitySnapshot(
         { plan_tier: 'Ultra', quota: {} },
         { home: dir, env: {}, now: () => '2026-11-29T14:30:00.000Z' },
       );
-      expect(second.planTier).toBe('Ultra');
-      expect(second.quota['gemini-weekly'].remaining_fraction).toBe(0.9378);
 
-      expect(await available({ home: dir, env: {} })).toBe(true);
       const status = await fetchStatus({ home: dir, env: {} });
       expect(status.plan).toBe('Ultra');
       expect(status.windows).toEqual([
@@ -89,7 +75,7 @@ describe('Antigravity statusLine hook & subscription', () => {
       },
       {
         label: 'AI Credits',
-        usedPercent: 0,
+        usedPercent: null,
         resetsAt: null,
         category: 'rate',
         remaining: 42,

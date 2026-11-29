@@ -1,6 +1,8 @@
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { homedir, hostname, platform, release, arch } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { httpJson } from '../http.js';
+import { writePrivateJson } from '../util.js';
 
 const DEFAULT_OAUTH_HOST = 'https://auth.kimi.com';
 const CLIENT_ID = '17e5f671-d194-4dfb-9706-5516cb48c098';
@@ -52,7 +54,7 @@ function deviceModel() {
   return `${platform()} ${release()} ${arch()}`;
 }
 
-export function buildKimiRefreshRequest({
+function buildKimiRefreshRequest({
   refreshToken,
   version = 'unknown',
   deviceId = null,
@@ -86,14 +88,9 @@ export function buildKimiRefreshRequest({
   };
 }
 
-async function saveKimiCredentials(credentials, raw) {
+function saveKimiCredentials(credentials, raw) {
   if (!credentials.path) return;
-  const directory = dirname(credentials.path);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const temporary = `${credentials.path}.tmp.${process.pid}`;
-  await writeFile(temporary, `${JSON.stringify(raw, null, 2)}\n`, { mode: 0o600 });
-  await chmod(temporary, 0o600);
-  await rename(temporary, credentials.path);
+  writePrivateJson(credentials.path, raw);
 }
 
 async function withKimiRefreshLock(path, work) {
@@ -145,17 +142,18 @@ export async function refreshKimiCodeCredentials(credentials, {
       version: identity?.version,
       deviceId: identity?.deviceId,
     });
-    const response = await fetchImpl(request.url, request.options);
-    let data = null;
+    let data;
     try {
-      data = await response.json();
-    } catch {
-      // The status below is enough to explain the failure without echoing a
-      // potentially sensitive provider response.
-    }
-    if (!response.ok) {
-      const error = new Error(data?.error_description ?? data?.message ?? `Kimi token refresh failed (${response.status})`);
-      error.status = response.status;
+      data = await httpJson(request.url, {
+        method: request.options.method,
+        headers: request.options.headers,
+        contentType: 'application/x-www-form-urlencoded',
+        body: request.options.body,
+        fetchImpl,
+      });
+    } catch (err) {
+      const error = new Error(err.message || `Kimi token refresh failed (${err.status ?? 'network'})`);
+      error.status = err.status;
       throw error;
     }
     if (typeof data?.access_token !== 'string' || !data.access_token) {
@@ -175,7 +173,7 @@ export async function refreshKimiCodeCredentials(credentials, {
       scope: data.scope ?? current.raw?.scope ?? 'kimi-code',
       token_type: data.token_type ?? current.raw?.token_type ?? 'Bearer',
     };
-    await saveKimiCredentials(current, raw);
+    saveKimiCredentials(current, raw);
     return {
       ...current,
       token: data.access_token,

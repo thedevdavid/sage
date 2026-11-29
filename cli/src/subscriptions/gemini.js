@@ -32,7 +32,7 @@ function geminiCliDirs({ env = process.env, home = homedir() } = {}) {
 
 // Gemini CLI stores OAuth credentials in ~/.gemini/oauth_creds.json (or ~/.config/gemini/).
 // Read-only: we never mutate Gemini CLI's refresh tokens.
-export async function readGeminiCliCredentials({ env = process.env, home = homedir() } = {}) {
+async function readGeminiCliCredentials({ env = process.env, home = homedir() } = {}) {
   if (env.GEMINI_CLI_OAUTH_TOKEN) {
     return { accessToken: env.GEMINI_CLI_OAUTH_TOKEN, expiresAt: null };
   }
@@ -66,7 +66,7 @@ async function readConfiguredProject({ env = process.env, home = homedir() } = {
   return null;
 }
 
-export function formatGeminiPlan(loadData) {
+function formatGeminiPlan(loadData) {
   const tier = loadData?.paidTier ?? loadData?.currentTier ?? null;
   const id = String(tier?.id ?? '').trim().toLowerCase();
   if (id && TIER_LABELS.has(id)) return TIER_LABELS.get(id);
@@ -117,11 +117,7 @@ export async function available(options) {
   return (await readGeminiCliCredentials(options)) !== null;
 }
 
-export async function fetchStatus({
-  httpJsonImpl = httpJson,
-  env = process.env,
-  home = homedir(),
-} = {}) {
+export async function fetchStatus({ env = process.env, home = homedir() } = {}) {
   const creds = await readGeminiCliCredentials({ env, home });
   if (!creds) throw new Error('no Gemini CLI credentials found (is Gemini CLI installed and signed in?)');
   throwIfExpired(creds.expiresAt, EXPIRED_ERROR);
@@ -134,7 +130,7 @@ export async function fetchStatus({
 
   let loadData = null;
   try {
-    loadData = await httpJsonImpl(`${BASE}/v1internal:loadCodeAssist`, {
+    loadData = await httpJson(`${BASE}/v1internal:loadCodeAssist`, {
       method: 'POST',
       headers: {
         ...baseHeaders,
@@ -148,9 +144,11 @@ export async function fetchStatus({
   } catch (err) {
     rethrowIfUnauthorized(err, EXPIRED_ERROR);
     if (err.status === 403) {
-      throw new Error(
+      const wrapped = new Error(
         'Gemini CLI project access denied — set GOOGLE_CLOUD_PROJECT or run `gemini` once to refresh',
       );
+      wrapped.status = 403;
+      throw wrapped;
     }
     // Plan/project metadata is best-effort if retrieveUserQuota still works.
     loadData = null;
@@ -163,7 +161,7 @@ export async function fetchStatus({
 
   let quotaData;
   try {
-    quotaData = await httpJsonImpl(`${BASE}/v1internal:retrieveUserQuota`, {
+    quotaData = await httpJson(`${BASE}/v1internal:retrieveUserQuota`, {
       method: 'POST',
       headers: {
         ...baseHeaders,
@@ -174,9 +172,11 @@ export async function fetchStatus({
   } catch (err) {
     rethrowIfUnauthorized(err, EXPIRED_ERROR);
     if (err.status === 403) {
-      throw new Error(
+      const wrapped = new Error(
         'Gemini CLI quota access denied — set GOOGLE_CLOUD_PROJECT or ensure cloudaicompanion.googleapis.com is enabled',
       );
+      wrapped.status = 403;
+      throw wrapped;
     }
     throw err;
   }

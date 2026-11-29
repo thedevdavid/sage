@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { httpJson } from '../http.js';
 import { rethrowIfUnauthorized } from '../util.js';
@@ -11,14 +11,17 @@ const execFileP = promisify(execFile);
 // Cursor stores its session in the editor's state DB. Read-only: we query
 // the token and call the same dashboard endpoint cursor.com uses.
 function dbPath() {
-  return join(homedir(), 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage', 'state.vscdb');
+  if (platform() === 'darwin') {
+    return join(homedir(), 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage', 'state.vscdb');
+  }
+  return join(homedir(), '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb');
 }
 
 async function readCursorAuth(key) {
   try {
     const { stdout } = await execFileP(
       'sqlite3',
-      [dbPath(), `SELECT value FROM ItemTable WHERE key='cursorAuth/${key}';`],
+      ['-readonly', dbPath(), `SELECT value FROM ItemTable WHERE key='cursorAuth/${key}';`],
       { timeout: 5000, maxBuffer: 1024 * 1024 },
     );
     return stdout.trim() || null;

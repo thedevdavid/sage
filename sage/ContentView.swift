@@ -11,13 +11,8 @@ import Combine // Timer.publish(...).autoconnect() lives here
 struct ContentView: View {
     let store: SageStore
     @State private var showingAddForm = false
-    @State private var newProvider = "openai"
-    @State private var newApiKey = ""
-    @State private var newAdminKey = ""
-    @State private var newProjectId = ""
-    @State private var newBillingTable = ""
-    @State private var newServiceAccountPath = ""
-    @State private var newUseAdc = false
+    @State private var newProvider: ApiProvider = .openai
+    @State private var draftKeys = ProviderKeys()
     @State private var addError: String?
     @State private var isSaving = false
     private let timer = Timer.publish(every: 15 * 60, on: .main, in: .common).autoconnect()
@@ -29,16 +24,17 @@ struct ContentView: View {
             } else {
                 if !store.detectedSubscriptions.isEmpty {
                     sectionHeader("Subscriptions")
-                    ForEach(store.detectedSubscriptions, id: \.self) { name in
-                        subscriptionRow(name)
+                    ForEach(store.detectedSubscriptions) { source in
+                        subscriptionRow(source)
                     }
                 }
                 if !store.configuredProviders.isEmpty {
                     if !store.detectedSubscriptions.isEmpty { Divider() }
                     sectionHeader("API keys")
-                    ForEach(store.configuredProviders, id: \.self) { name in
-                        providerRow(name)
+                    ForEach(store.configuredProviders) { provider in
+                        providerRow(provider)
                     }
+                    cycleFooter
                 }
             }
             if showingAddForm {
@@ -66,19 +62,29 @@ struct ContentView: View {
             .foregroundStyle(.secondary)
     }
 
-    private func brandColor(_ name: String) -> Color {
-        switch name {
-        case "claude": return .orange
-        case "codex": return .green
-        case "antigravity": return .cyan
-        case "gemini-cli": return .blue
-        case "kimi-code": return .indigo
-        case "cursor": return .primary
-        case "openai": return .green
-        case "anthropic": return .orange
-        case "gemini": return .blue
-        case "kimi": return .indigo
-        default: return .secondary
+    private var cachedTag: some View {
+        Text("· cached")
+            .font(.caption2)
+            .foregroundStyle(.orange)
+    }
+
+    private func brandColor(_ provider: ApiProvider) -> Color {
+        switch provider {
+        case .openai: .green
+        case .anthropic: .orange
+        case .gemini: .blue
+        case .kimi: .indigo
+        }
+    }
+
+    private func brandColor(_ source: SubscriptionSource) -> Color {
+        switch source {
+        case .claude: .orange
+        case .codex: .green
+        case .antigravity: .cyan
+        case .geminiCli: .blue
+        case .kimiCode: .indigo
+        case .cursor: .primary
         }
     }
 
@@ -88,59 +94,93 @@ struct ContentView: View {
         return .green
     }
 
-    private func providerRow(_ name: String) -> some View {
-        let status = store.statuses[name]
-        let quotas = (status?.error == nil) ? Array((status?.quotas ?? []).prefix(4)) : []
+    private var cycleFooter: some View {
+        let cycle = store.cycle
+        return Text("cycle: day \(cycle.dayOfCycle)/\(cycle.daysInCycle) · resets \(cycle.endDateString) (\(cycle.daysLeft)d left)")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .padding(.top, 2)
+    }
+
+    private func providerRow(_ provider: ApiProvider) -> some View {
+        let status = store.statuses[provider]
+        let quotas = (status?.error == nil || status?.stale == true) ? Array((status?.quotas ?? []).prefix(4)) : []
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                Circle().fill(brandColor(name)).frame(width: 7, height: 7)
-                Text(SageStore.providerLabels[name] ?? name)
+                Circle().fill(brandColor(provider)).frame(width: 7, height: 7)
+                Text(provider.label)
                     .font(.subheadline.weight(.medium))
+                if store.isStale(provider) {
+                    cachedTag
+                }
+                Spacer(minLength: 0)
+                if store.canRemove(provider) {
+                    Button {
+                        store.removeProvider(provider)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove \(provider.label)")
+                    .accessibilityLabel("Remove \(provider.label)")
+                }
             }
-            Text(store.usageText(for: name))
+            Text(store.usageText(for: provider))
                 .font(.caption)
-                .foregroundStyle(store.isStale(name) ? .orange : .secondary)
+                .foregroundStyle(store.hasError(provider) ? .orange : .secondary)
             if !quotas.isEmpty {
-                ForEach(quotas, id: \.label) { window in
+                ForEach(Array(quotas.enumerated()), id: \.offset) { _, window in
                     rateWindowRow(window)
+                }
+            }
+        }
+        .contextMenu {
+            if store.canRemove(provider) {
+                Button("Remove \(provider.label)", role: .destructive) {
+                    store.removeProvider(provider)
                 }
             }
         }
     }
 
-    private func subscriptionRow(_ name: String) -> some View {
-        let status = store.subscriptionStatuses[name]
+    private func subscriptionRow(_ source: SubscriptionSource) -> some View {
+        let status = store.subscriptionStatuses[source]
         let windows = status?.windows ?? []
-        let quotaWindows = windows.filter { $0.category != "model" && $0.category != "rate" }
-        let modelLimits = windows.filter { $0.category == "model" }
-        let rateLimits = windows.filter { $0.category == "rate" }
+        let hasCachedData = status?.stale == true && status?.ok == true && (!windows.isEmpty || status?.credits != nil)
+        let quotaWindows = windows.filter { $0.category == nil }
+        let modelLimits = windows.filter { $0.category == .model }
+        let rateLimits = windows.filter { $0.category == .rate }
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Circle().fill(brandColor(name)).frame(width: 7, height: 7)
-                Text(SageStore.subscriptionLabels[name] ?? name)
+                Circle().fill(brandColor(source)).frame(width: 7, height: 7)
+                Text(source.label)
                     .font(.subheadline.weight(.medium))
                 if let plan = status?.plan {
                     Text(plan)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if hasCachedData {
+                    cachedTag
+                }
             }
-            if let error = status?.error {
-                // An error (e.g. expired session) always wins over stale
-                // cached numbers — old percentages read as live data.
+            if let error = status?.error, !hasCachedData {
+                // Auth/session errors hide stale numbers so recovery instructions win.
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if !windows.isEmpty {
-                ForEach(quotaWindows, id: \.label) { window in
+            } else if !windows.isEmpty || status?.credits != nil {
+                ForEach(Array(quotaWindows.enumerated()), id: \.offset) { _, window in
                     windowRow(window)
                 }
                 if !modelLimits.isEmpty {
                     Text("Model limits")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    ForEach(modelLimits, id: \.label) { window in
+                    ForEach(Array(modelLimits.enumerated()), id: \.offset) { _, window in
                         windowRow(window)
                     }
                 }
@@ -148,9 +188,18 @@ struct ContentView: View {
                     Text("Rate limits")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    ForEach(rateLimits, id: \.label) { window in
+                    ForEach(Array(rateLimits.enumerated()), id: \.offset) { _, window in
                         rateWindowRow(window)
                     }
+                }
+                if let credits = status?.credits {
+                    creditsRow(credits)
+                }
+                if hasCachedData, let error = status?.error {
+                    Text("refresh failed: \(error)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
             } else {
                 Text("no data yet")
@@ -160,39 +209,75 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private func creditsRow(_ credits: CreditsInfo) -> some View {
+        if let balance = credits.balance, !balance.isEmpty {
+            HStack(spacing: 8) {
+                Text("Credits")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 104, alignment: .leading)
+                Text("$\(balance)")
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+            }
+        }
+        if let used = credits.used, !used.isEmpty {
+            let cap = credits.limit.flatMap { $0.isEmpty ? nil : "/$\($0)" } ?? ""
+            HStack(spacing: 8) {
+                Text("Extra usage")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 104, alignment: .leading)
+                Text("$\(used)\(cap)")
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+            }
+        }
+    }
+
+    @ViewBuilder
     private func windowRow(_ window: UsageWindow) -> some View {
-        let used = window.usedPercent ?? 0
-        let left = max(0, 100 - used)
-        let label = window.label.replacingOccurrences(of: "(all models)", with: "").trimmingCharacters(in: .whitespaces)
-        return HStack(spacing: 8) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 104, alignment: .leading)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            usageBar(used: used, color: leftColor(left))
-            Text("\(Int(left))% left")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(leftColor(left))
-                .frame(width: 52, alignment: .trailing)
-            Text(SageStore.resetText(window.resetsAt) ?? "")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(width: 56, alignment: .trailing)
-                .lineLimit(1)
+        if let used = window.usedPercent {
+            let left = max(0, 100 - used)
+            let label = window.label.replacingOccurrences(of: "(all models)", with: "").trimmingCharacters(in: .whitespaces)
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 104, alignment: .leading)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                usageBar(used: used, color: leftColor(left))
+                Text("\(Int(left.rounded()))% left")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(leftColor(left))
+                    .frame(width: 52, alignment: .trailing)
+                Text(formatResetDuration(window.resetsAt) ?? "")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 60, alignment: .trailing)
+                    .lineLimit(1)
+            }
+        } else {
+            rateWindowRow(window)
         }
     }
 
     private func rateWindowRow(_ window: UsageWindow) -> some View {
         let remaining = window.remaining.map { formatLimitNumber($0) }
         let limit = window.limit.map { formatLimitNumber($0) }
+        let unit = window.unit ?? "requests"
         let value: String = if let remaining, let limit {
-            "\(remaining)/\(limit) \(window.unit ?? "requests")"
+            "\(remaining)/\(limit) \(unit)"
+        } else if let remaining {
+            "\(remaining) \(unit)"
         } else if let limit {
-            "\(limit) \(window.unit ?? "requests")"
+            "\(limit) \(unit)"
+        } else if let used = window.usedPercent {
+            "\(Int(max(0, (100 - used).rounded())))% left"
         } else {
-            "\(Int(max(0, 100 - (window.usedPercent ?? 0))))% left"
+            "—"
         }
         return HStack(spacing: 8) {
             Text(window.label)
@@ -205,10 +290,10 @@ struct ContentView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             Spacer(minLength: 0)
-            Text(SageStore.resetText(window.resetsAt) ?? "")
+            Text(formatResetDuration(window.resetsAt) ?? "")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                .frame(width: 56, alignment: .trailing)
+                .frame(width: 60, alignment: .trailing)
                 .lineLimit(1)
         }
     }
@@ -235,7 +320,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Nothing to show yet.")
                 .font(.subheadline)
-            Text("Add an API key with the + button, or sign in to Claude Desktop, Claude Code, Codex, Gemini CLI, Kimi Code, or Cursor — subscriptions appear automatically.")
+            Text("Add an API key with the + button, or sign in to Claude Desktop, Claude Code, Codex, Antigravity (`sage hook install antigravity`), Gemini CLI, Kimi Code, or Cursor — subscriptions appear automatically.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -244,45 +329,56 @@ struct ContentView: View {
 
     // MARK: - Add-key form
 
+    private func binding(_ keyPath: WritableKeyPath<ProviderKeys, String?>) -> Binding<String> {
+        Binding(
+            get: { draftKeys[keyPath: keyPath] ?? "" },
+            set: { draftKeys[keyPath: keyPath] = $0 })
+    }
+
+    private var adcBinding: Binding<Bool> {
+        Binding(
+            get: { draftKeys.useAdc == true },
+            set: { draftKeys.useAdc = $0 ? true : nil })
+    }
+
     private var canSaveProvider: Bool {
-        if isSaving { return false }
-        if newProvider == "gemini" {
-            return !newApiKey.isEmpty
-                || !newProjectId.isEmpty
-                || !newBillingTable.isEmpty
-                || !newServiceAccountPath.isEmpty
-                || newUseAdc
-        }
-        return !newApiKey.isEmpty
+        !isSaving && draftKeys.canSave(for: newProvider)
     }
 
     private var addForm: some View {
         VStack(alignment: .leading, spacing: 8) {
             Picker("Provider", selection: $newProvider) {
-                Text("OpenAI").tag("openai")
-                Text("Anthropic").tag("anthropic")
-                Text("Gemini").tag("gemini")
-                Text("Kimi").tag("kimi")
+                ForEach(ApiProvider.allCases) { provider in
+                    Text(provider.label).tag(provider)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .onChange(of: newProvider) { _, _ in
+                draftKeys = ProviderKeys()
+                addError = nil
+            }
 
-            if newProvider == "gemini" {
-                SecureField("API key (optional if using GCP)", text: $newApiKey)
+            if newProvider.usesGcpFields {
+                SecureField("API key (optional if using GCP)", text: binding(\.apiKey))
                     .textFieldStyle(.roundedBorder)
-                TextField("GCP project ID (optional, Cloud Monitoring)", text: $newProjectId)
+                TextField("GCP project ID (optional, Cloud Monitoring)", text: binding(\.projectId))
                     .textFieldStyle(.roundedBorder)
-                TextField("BigQuery billing table project.dataset.table", text: $newBillingTable)
+                TextField("BigQuery billing table project.dataset.table", text: binding(\.billingTable))
                     .textFieldStyle(.roundedBorder)
-                TextField("Service account JSON path (optional)", text: $newServiceAccountPath)
+                TextField("Service account JSON path (optional)", text: binding(\.serviceAccountPath))
                     .textFieldStyle(.roundedBorder)
-                Toggle("Use gcloud ADC", isOn: $newUseAdc)
+                Toggle("Use gcloud ADC", isOn: adcBinding)
                     .font(.caption)
             } else {
-                SecureField("API key", text: $newApiKey)
+                SecureField(
+                    newProvider.supportsAdminKey ? "API key (optional if using admin key)" : "API key",
+                    text: binding(\.apiKey))
                     .textFieldStyle(.roundedBorder)
-                SecureField("Admin key (optional, enables spend)", text: $newAdminKey)
-                    .textFieldStyle(.roundedBorder)
+                if newProvider.supportsAdminKey {
+                    SecureField("Admin key (optional, enables spend)", text: binding(\.adminKey))
+                        .textFieldStyle(.roundedBorder)
+                }
             }
 
             if let addError {
@@ -295,26 +391,15 @@ struct ContentView: View {
                 Button(isSaving ? "Validating…" : "Save") {
                     isSaving = true
                     addError = nil
+                    let keysToSave = draftKeys.scoped(for: newProvider)
                     Task {
-                        let error = await store.addProvider(
-                            newProvider,
-                            apiKey: newApiKey,
-                            adminKey: newProvider == "gemini" ? nil : newAdminKey,
-                            projectId: newProvider == "gemini" ? newProjectId : nil,
-                            billingTable: newProvider == "gemini" ? newBillingTable : nil,
-                            serviceAccountPath: newProvider == "gemini" ? newServiceAccountPath : nil,
-                            useAdc: newProvider == "gemini" ? newUseAdc : false)
+                        let error = await store.addProvider(newProvider, keys: keysToSave)
                         isSaving = false
                         if let error {
                             addError = "saved, but validation failed: \(error)"
                         } else {
                             showingAddForm = false
-                            newApiKey = ""
-                            newAdminKey = ""
-                            newProjectId = ""
-                            newBillingTable = ""
-                            newServiceAccountPath = ""
-                            newUseAdc = false
+                            draftKeys = ProviderKeys()
                         }
                     }
                 }
@@ -383,9 +468,9 @@ struct HoverIconButton: View {
                 }
             }
             .frame(minHeight: 24)
-                .background(hovering && !disabled ? Color.primary.opacity(0.12) : .clear,
-                            in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
+            .background(hovering && !disabled ? Color.primary.opacity(0.12) : .clear,
+                        in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(disabled ? .tertiary : .primary)

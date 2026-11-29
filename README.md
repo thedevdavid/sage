@@ -45,7 +45,7 @@ sage status
   Model limits
     gemini-4-hydrogen ███░░░░░░░░░░░░░ 82% left · 18h 12m
 ● cursor · Pro
-  Monthly █████░░░░░░░░░░░ 34% left · 2026-08-06
+  Monthly ███████████░░░░░ 34% left · 2026-08-06
 
 API keys
   openai     $14.20 spent this cycle
@@ -61,11 +61,13 @@ Nothing to configure: sage auto-detects local sessions from Claude Desktop
 Code, Codex, Gemini CLI (`~/.gemini/oauth_creds.json`), Kimi Code, or Cursor
 (its `state.vscdb`), and queries the same backend endpoints those tools use.
 Claude Desktop's session is preferred when present, so Claude Max does not
-require a separate Claude Code login. Expiring Kimi Code access tokens are
-refreshed through Kimi Code's existing local OAuth credential store; Gemini CLI
-and Codex tokens are read-only; no tool or browser is opened. Env overrides:
-`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`, `GEMINI_CLI_OAUTH_TOKEN`,
-`GEMINI_CLI_HOME`, `GOOGLE_CLOUD_PROJECT`, `KIMI_CODE_API_KEY`.
+require a separate Claude Code login. Expiring Kimi Code access tokens are refreshed through Kimi Code's existing
+local OAuth credential store (coordinated via lockfile); Gemini CLI and Codex
+tokens are read-only; no tool or browser is opened. Env overrides:
+`CLAUDE_CODE_OAUTH_TOKEN` (takes precedence over Claude Desktop cookies),
+`CODEX_HOME`, `GEMINI_CLI_OAUTH_TOKEN`, `GEMINI_CLI_HOME`,
+`GOOGLE_CLOUD_PROJECT`, `KIMI_CODE_API_KEY`, `KIMI_CODE_OAUTH_HOST` /
+`KIMI_OAUTH_HOST`, `SAGE_ANTIGRAVITY_SNAPSHOT`, `ANTIGRAVITY_CLI_SETTINGS`.
 
 You get plan name, usage windows (session/weekly/monthly/model), and reset times.
 An expired session shows the provider's own recovery step instead of stale
@@ -87,10 +89,11 @@ and menu bar app.
 sage never invents numbers — provider APIs differ a lot:
 
 - **Kimi (Moonshot)**: account balance via `/v1/users/me/balance` with a regular key.
-- **OpenAI**: regular key → validity only. Add an **admin key** for per-cycle
-  spend (`/v1/organization/costs`).
+- **OpenAI**: regular key → validity only. Add an **admin key** (alone or with a
+  regular key) for per-cycle spend (`/v1/organization/costs`).
 - **Anthropic**: regular key → validity only. Add an **admin key**
-  (`sk-ant-admin…`) for per-cycle spend (`/v1/organizations/cost_report`).
+  (`sk-ant-admin…`, alone or with a regular key) for per-cycle spend
+  (`/v1/organizations/cost_report`).
 - **Google Gemini**: AI Studio key → validity only (`generativelanguage.googleapis.com/v1/models`
   via `x-goog-api-key`). Add a GCP `--project` with `--adc` (gcloud Application
   Default Credentials or active `gcloud auth login` session) or
@@ -101,9 +104,12 @@ sage never invents numbers — provider APIs differ a lot:
 API providers are also auto-discovered read-only from standard environment
 variables (`OPENAI_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_API_KEY`,
 `ANTHROPIC_ADMIN_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`,
-`GOOGLE_CLOUD_PROJECT`, `SAGE_GEMINI_BILLING_TABLE`, `MOONSHOT_API_KEY` /
-`KIMI_API_KEY`) and any active `gcloud` CLI default project; explicit entries in
-`~/.sage/config.json` take precedence.
+`GOOGLE_CLOUD_PROJECT` / `GCLOUD_PROJECT` / `CLOUDSDK_CORE_PROJECT`,
+`CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`,
+`SAGE_GEMINI_BILLING_TABLE`, `MOONSHOT_API_KEY` / `KIMI_API_KEY`) and any active
+`gcloud` CLI default project; explicit entries in `~/.sage/config.json` take
+precedence, and explicit `--service-account` configs keep their own project
+instead of inheriting an ambient `gcloud` default.
 
 No provider exposes your actual billing cycle via API, so sage anchors the
 cycle to a monthly reset day you choose:
@@ -115,21 +121,28 @@ sage cycle --set-reset-day 15
 ## CLI commands
 
 ```
-sage status [--json]               cycle + usage for keys and subscriptions (default)
+sage status [--json] [--force]     cycle + usage for keys and subscriptions (default)
 sage add <provider>                add an API provider (openai, anthropic, gemini, kimi)
-    [--key K] [--admin-key K]        prompts securely when flags are omitted
+    [--key K] [--admin-key K]        prompts securely when flags are omitted (admin-key-only works for openai/anthropic)
     [--project P] [--billing-table P.D.T] [--service-account PATH] [--adc]
                                      Google Cloud spend & quota options for gemini
 sage remove <provider>             remove an API-key provider
-sage usage [name] [--json]         detailed usage for one source or all of them
-sage cycle [--set-reset-day N]     show billing cycle, or set the monthly reset day
-sage hook install antigravity      wire Antigravity CLI's statusLine hook to sage
+sage usage [name] [--json] [--force]
+                                   detailed usage for one source or all of them
+sage cycle [--set-reset-day N] [--json]
+                                   show billing cycle, or set the monthly reset day
+sage hook install antigravity [--force]
+                                   wire Antigravity CLI's statusLine hook to sage
+sage hook antigravity              read Antigravity statusLine JSON from stdin (hook target)
 sage skill install [--project]     install the agent skill
 sage help                          show help
 sage version                       show version
 ```
 
-`--json` output is stable and agent/script-friendly.
+`--json` output is stable and agent/script-friendly. Subscriptions are served
+from `~/.sage/cache.json` within a 1–5 minute per-source interval (5m for
+Claude and Gemini CLI, 1m for Codex, Kimi Code, and Cursor, 0s for Antigravity)
+to avoid upstream rate limits; pass `--force` to bypass the cache.
 
 ## Local storage
 
@@ -139,6 +152,8 @@ sage version                       show version
   and gcloud ADC tokens remain in their original files and are never copied.
 - `~/.sage/cache.json` — last successful fetch per provider, so the menu bar
   app and offline runs still show something (marked as cached).
+- `~/.sage/antigravity.json` — sanitized `planTier` and `quota` snapshot
+  written `chmod 600` by `sage hook antigravity`.
 
 ## macOS menu bar app
 
@@ -170,6 +185,8 @@ without ever reading your keys.
 
 ## Development
 
+- Checks: `make check` runs JSON/syntax validation, CLI tests, Swift unit tests,
+  Homebrew packaging layout checks, and `xcodebuild`.
 - CLI: `bun cli/bin/sage.js --help` (Bun or Node ≥ 18, no dependencies, no build step).
 - App: `xcodebuild -project sage.xcodeproj -scheme sage -destination 'platform=macOS' build`
   (macOS 26+, Xcode 26+). The project is kept at object format 77 (Xcode 16+)
@@ -189,11 +206,12 @@ without ever reading your keys.
 make release VERSION=0.1.9
 ```
 
-That bumps `cli/package.json`, commits, tags `v0.1.9` and pushes. The tag
+That runs `make check`, bumps `cli/package.json` and `MARKETING_VERSION` in
+`sage.xcodeproj/project.pbxproj`, commits, tags `v0.1.9` and pushes. The tag
 triggers `.github/workflows/release.yml`, which does the rest on a macOS
-runner: smoke-tests the CLI, builds and zips the app, creates the GitHub
-release, publishes to npm (trusted publishing — no token stored), and commits
-the bumped formula + cask to `thedevdavid/homebrew-tap`.
+runner: runs the CLI test suite and smoke tests, builds and zips the app,
+creates the GitHub release, publishes to npm (trusted publishing — no token
+stored), and commits the bumped formula + cask to `thedevdavid/homebrew-tap`.
 
 The only stored credential is `TAP_TOKEN`, a fine-grained PAT limited to the
 tap repo (`Contents: read and write`) — cross-repo pushes are the one thing the

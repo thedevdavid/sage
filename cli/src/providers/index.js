@@ -8,6 +8,8 @@ import {
   defaultAdcPath,
   expandHome,
   hasGcloudCliCredentials,
+  readCredentialProject,
+  readEnvGcpProject,
   readGcloudDefaultProject,
 } from '../google-auth.js';
 
@@ -24,16 +26,10 @@ export function isProvider(name) {
   return Object.hasOwn(PROVIDERS, name);
 }
 
-function hasAnyGcpCredentials(env, home) {
-  if (env.GOOGLE_APPLICATION_CREDENTIALS && existsSync(expandHome(env.GOOGLE_APPLICATION_CREDENTIALS, home))) {
-    return true;
-  }
-  return existsSync(defaultAdcPath(home, env)) || hasGcloudCliCredentials(home, env);
-}
-
 // Merge explicitly configured providers (~/.sage/config.json) with standard
 // environment variables and active gcloud project config (read-only; never persisted).
 export function discoverProviders(configured = {}, { env = process.env, home = homedir() } = {}) {
+  const ctx = { home, env };
   const merged = {};
 
   const envOpenai = {
@@ -53,14 +49,34 @@ export function discoverProviders(configured = {}, { env = process.env, home = h
   }
 
   const envGeminiKey = env.GEMINI_API_KEY || env.GOOGLE_API_KEY || null;
-  const gcpProject = readGcloudDefaultProject(home, env);
   const gcpBillingTable = env.SAGE_GEMINI_BILLING_TABLE || null;
-  const hasGcpCreds = hasAnyGcpCredentials(env, home);
+  const explicitServiceAccount = Boolean(configured.gemini?.serviceAccountPath);
+  const envCredPath = env.GOOGLE_APPLICATION_CREDENTIALS
+    ? expandHome(env.GOOGLE_APPLICATION_CREDENTIALS, home)
+    : null;
+  const hasEnvSa = Boolean(envCredPath && existsSync(envCredPath));
+  const hasGcloudAuth = existsSync(defaultAdcPath(ctx)) || hasGcloudCliCredentials(ctx);
+
   const envGemini = {
     ...(envGeminiKey ? { apiKey: envGeminiKey } : {}),
-    ...(hasGcpCreds && gcpProject ? { projectId: gcpProject, useAdc: true } : {}),
-    ...(hasGcpCreds && gcpBillingTable ? { billingTable: gcpBillingTable, useAdc: true } : {}),
   };
+
+  // Explicit --service-account configs own their own project; never merge ambient
+  // gcloud defaults over them.
+  if (explicitServiceAccount) {
+    if (gcpBillingTable) envGemini.billingTable = gcpBillingTable;
+  } else if (hasEnvSa) {
+    const project = readEnvGcpProject(env) ?? readCredentialProject(envCredPath, ctx);
+    if (project) envGemini.projectId = project;
+    if (gcpBillingTable) envGemini.billingTable = gcpBillingTable;
+    envGemini.useAdc = true;
+  } else if (hasGcloudAuth) {
+    const gcpProject = readGcloudDefaultProject(ctx);
+    if (gcpProject) envGemini.projectId = gcpProject;
+    if (gcpBillingTable) envGemini.billingTable = gcpBillingTable;
+    if (gcpProject || gcpBillingTable) envGemini.useAdc = true;
+  }
+
   if (configured.gemini || Object.keys(envGemini).length > 0) {
     merged.gemini = { ...envGemini, ...configured.gemini };
   }

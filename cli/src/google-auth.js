@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { httpJson } from './http.js';
 
 const execFileP = promisify(execFile);
 
@@ -14,8 +15,6 @@ export const DEFAULT_SCOPES = [
   'https://www.googleapis.com/auth/monitoring.read',
 ];
 
-const TIMEOUT_MS = 10_000;
-
 export function expandHome(filePath, home = homedir()) {
   if (!filePath) return filePath;
   if (filePath === '~') return home;
@@ -23,21 +22,38 @@ export function expandHome(filePath, home = homedir()) {
   return filePath;
 }
 
-export function gcloudConfigDir(home = homedir(), env = process.env) {
+export function gcloudConfigDir({ home = homedir(), env = process.env } = {}) {
   return env.CLOUDSDK_CONFIG
     ? expandHome(env.CLOUDSDK_CONFIG, home)
     : join(home, '.config', 'gcloud');
 }
 
-export function defaultAdcPath(home = homedir(), env = process.env) {
-  return join(gcloudConfigDir(home, env), 'application_default_credentials.json');
+export function defaultAdcPath(ctx = {}) {
+  return join(gcloudConfigDir(ctx), 'application_default_credentials.json');
 }
 
-export function readGcloudDefaultProject(home = homedir(), env = process.env) {
-  if (env.GOOGLE_CLOUD_PROJECT) return env.GOOGLE_CLOUD_PROJECT.trim();
-  if (env.GCLOUD_PROJECT) return env.GCLOUD_PROJECT.trim();
-  if (env.CLOUDSDK_CORE_PROJECT) return env.CLOUDSDK_CORE_PROJECT.trim();
-  const dir = gcloudConfigDir(home, env);
+export function readEnvGcpProject(env = process.env) {
+  if (env.GOOGLE_CLOUD_PROJECT) return env.GOOGLE_CLOUD_PROJECT.trim() || null;
+  if (env.GCLOUD_PROJECT) return env.GCLOUD_PROJECT.trim() || null;
+  if (env.CLOUDSDK_CORE_PROJECT) return env.CLOUDSDK_CORE_PROJECT.trim() || null;
+  return null;
+}
+
+export function readCredentialProject(filePath, { home = homedir() } = {}) {
+  if (!filePath) return null;
+  try {
+    const creds = JSON.parse(readFileSync(expandHome(filePath, home), 'utf8'));
+    const project = creds?.project_id ?? creds?.quota_project_id ?? null;
+    return typeof project === 'string' && project.trim() ? project.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readGcloudDefaultProject({ home = homedir(), env = process.env } = {}) {
+  const envProject = readEnvGcpProject(env);
+  if (envProject) return envProject;
+  const dir = gcloudConfigDir({ home, env });
   try {
     const activePath = join(dir, 'active_config');
     const active = existsSync(activePath) ? readFileSync(activePath, 'utf8').trim() || 'default' : 'default';
@@ -61,12 +77,12 @@ export function readGcloudDefaultProject(home = homedir(), env = process.env) {
   return null;
 }
 
-export function hasGcloudCliCredentials(home = homedir(), env = process.env) {
-  return existsSync(join(gcloudConfigDir(home, env), 'credentials.db'));
+export function hasGcloudCliCredentials(ctx = {}) {
+  return existsSync(join(gcloudConfigDir(ctx), 'credentials.db'));
 }
 
-async function fetchGcloudCliToken(home = homedir(), env = process.env, execFileImpl = execFileP) {
-  const { stdout } = await execFileImpl('gcloud', ['auth', 'print-access-token'], {
+async function fetchGcloudCliToken({ home = homedir(), env = process.env } = {}) {
+  const { stdout } = await execFileP('gcloud', ['auth', 'print-access-token'], {
     timeout: 5000,
     env,
   });
@@ -74,7 +90,7 @@ async function fetchGcloudCliToken(home = homedir(), env = process.env, execFile
   if (!accessToken) {
     throw new Error('gcloud auth print-access-token returned an empty token');
   }
-  const projectId = readGcloudDefaultProject(home, env);
+  const projectId = readGcloudDefaultProject({ home, env });
   return {
     accessToken,
     quotaProjectId: projectId,
@@ -83,7 +99,7 @@ async function fetchGcloudCliToken(home = homedir(), env = process.env, execFile
   };
 }
 
-export function resolveCredentialPath({ serviceAccountPath, useAdc } = {}, env = process.env, home = homedir()) {
+function resolveCredentialPath({ serviceAccountPath, useAdc, home = homedir(), env = process.env } = {}) {
   if (serviceAccountPath) {
     const resolved = expandHome(serviceAccountPath, home);
     if (!existsSync(resolved)) {
@@ -98,7 +114,7 @@ export function resolveCredentialPath({ serviceAccountPath, useAdc } = {}, env =
     }
     return { path: resolved, source: 'env' };
   }
-  const adc = defaultAdcPath(home, env);
+  const adc = defaultAdcPath({ home, env });
   if (existsSync(adc)) {
     return { path: adc, source: 'adc' };
   }
@@ -110,7 +126,7 @@ export function resolveCredentialPath({ serviceAccountPath, useAdc } = {}, env =
   );
 }
 
-export function parseCredentialJson(raw) {
+function parseCredentialJson(raw) {
   let creds;
   try {
     creds = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -160,7 +176,7 @@ export function createServiceAccountJwt(creds, scopes = DEFAULT_SCOPES, nowSec =
   return `${unsigned}.${signature}`;
 }
 
-export function buildTokenExchangeBody(creds, scopes = DEFAULT_SCOPES, nowSec = Math.floor(Date.now() / 1000)) {
+function buildTokenExchangeBody(creds, scopes = DEFAULT_SCOPES, nowSec = Math.floor(Date.now() / 1000)) {
   if (creds.type === 'service_account') {
     return new URLSearchParams({
       grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
@@ -179,21 +195,19 @@ export async function getGoogleAccessToken({
   serviceAccountPath,
   useAdc,
   scopes = DEFAULT_SCOPES,
-  fetchImpl = fetch,
-  execFileImpl = execFileP,
   env = process.env,
   home = homedir(),
   nowSec = Math.floor(Date.now() / 1000),
 } = {}) {
   let resolved;
   try {
-    resolved = resolveCredentialPath({ serviceAccountPath, useAdc }, env, home);
+    resolved = resolveCredentialPath({ serviceAccountPath, useAdc, home, env });
   } catch (err) {
     // If no explicit service account or ADC file exists, fall back to an active
     // `gcloud auth login` session when credentials.db is present.
-    if (!serviceAccountPath && !env.GOOGLE_APPLICATION_CREDENTIALS && hasGcloudCliCredentials(home, env)) {
+    if (!serviceAccountPath && !env.GOOGLE_APPLICATION_CREDENTIALS && hasGcloudCliCredentials({ home, env })) {
       try {
-        return await fetchGcloudCliToken(home, env, execFileImpl);
+        return await fetchGcloudCliToken({ home, env });
       } catch {
         // fall through to original ADC guidance
       }
@@ -205,40 +219,26 @@ export async function getGoogleAccessToken({
   const creds = parseCredentialJson(raw);
   const body = buildTokenExchangeBody(creds, scopes, nowSec);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let json;
   try {
-    const res = await fetchImpl(GOOGLE_TOKEN_URL, {
+    json = await httpJson(GOOGLE_TOKEN_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-      },
-      body: body.toString(),
-      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+      contentType: 'application/x-www-form-urlencoded',
+      body,
     });
-    let json = null;
-    try {
-      json = await res.json();
-    } catch {
-      // non-JSON error body
-    }
-    if (!res.ok) {
-      const message = json?.error_description ?? json?.error ?? `${res.status} ${res.statusText}`;
-      const err = new Error(`Google OAuth token exchange failed: ${message}`);
-      err.status = res.status;
-      throw err;
-    }
-    if (!json?.access_token) {
-      throw new Error('Google OAuth token response did not include access_token');
-    }
-    return {
-      accessToken: json.access_token,
-      quotaProjectId: creds.quota_project_id ?? null,
-      projectId: creds.project_id ?? creds.quota_project_id ?? null,
-      credentialType: creds.type,
-    };
-  } finally {
-    clearTimeout(timer);
+  } catch (err) {
+    const wrapped = new Error(`Google OAuth token exchange failed: ${err.message}`);
+    wrapped.status = err.status;
+    throw wrapped;
   }
+  if (!json?.access_token) {
+    throw new Error('Google OAuth token response did not include access_token');
+  }
+  return {
+    accessToken: json.access_token,
+    quotaProjectId: creds.quota_project_id ?? null,
+    projectId: creds.project_id ?? creds.quota_project_id ?? null,
+    credentialType: creds.type,
+  };
 }

@@ -4,6 +4,7 @@ import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { createDecipheriv, pbkdf2Sync } from 'node:crypto';
 import { httpJson } from '../http.js';
+import { canonicalBucketKey } from '../util.js';
 
 const execFileP = promisify(execFile);
 const CLAUDE_DATA_DIR = join(homedir(), 'Library', 'Application Support', 'Claude');
@@ -109,7 +110,49 @@ function planName(organization) {
   return billing ? billing.charAt(0).toUpperCase() + billing.slice(1) : null;
 }
 
-export function parseClaudeDesktopUsage(data, organization) {
+function modelLabelFromKey(key) {
+  const raw = String(key ?? '')
+    .replace(/^seven_day_/, '')
+    .replace(/^model_limit_/, '');
+  const label = raw.replace(/[_-]+/g, ' ').replace(/\b\w/g, (part) => part.toUpperCase()).trim();
+  return label || 'Model';
+}
+
+function extractModelLabel(value) {
+  return (
+    value?.scope?.model?.display_name ??
+    value?.model?.display_name ??
+    value?.model_name ??
+    (typeof value?.model === 'string' ? value.model : null) ??
+    null
+  );
+}
+
+function parseRateLimitEntry(value, fallbackLabel = null) {
+  const detail = value?.detail && typeof value.detail === 'object' ? value.detail : value;
+  const limit = Number(detail?.limit ?? value?.capacity);
+  const remaining = Number(detail?.remaining);
+  const directUsed = Number(detail?.utilization ?? detail?.used_percent ?? detail?.percent);
+  const hasLimit = Number.isFinite(limit);
+  const hasRemaining = Number.isFinite(remaining);
+  const usedPercent = Number.isFinite(directUsed)
+    ? directUsed
+    : hasLimit && hasRemaining && limit > 0
+      ? Math.round(((limit - remaining) / limit) * 1000) / 10
+      : null;
+  if (usedPercent === null && !hasLimit && !hasRemaining) return null;
+  return {
+    label: value?.name ?? value?.label ?? value?.kind ?? fallbackLabel ?? 'Rate limit',
+    usedPercent,
+    resetsAt: detail?.resets_at ?? detail?.reset_at ?? null,
+    category: 'rate',
+    ...(hasLimit ? { limit } : {}),
+    ...(hasRemaining ? { remaining } : {}),
+    unit: value?.unit ?? detail?.unit ?? 'requests',
+  };
+}
+
+export function parseClaudeUsage(data, organization) {
   const windows = [];
   const modelNames = new Map([
     ['seven_day_opus', 'Opus'],
@@ -125,23 +168,46 @@ export function parseClaudeDesktopUsage(data, organization) {
     if (!key.startsWith('seven_day_') || modelNames.has(key) || !value || typeof value !== 'object') continue;
     const used = Number(value.utilization);
     if (Number.isFinite(used)) {
-      const label = key.slice('seven_day_'.length).replace(/[_-]+/g, ' ').replace(/\b\w/g, (part) => part.toUpperCase());
-      windows.push({ label, usedPercent: used, resetsAt: value.resets_at ?? null, category: 'model' });
+      windows.push({ label: modelLabelFromKey(key), usedPercent: used, resetsAt: value.resets_at ?? null, category: 'model' });
     }
   }
   for (const value of data?.model_limits ?? []) {
-    const model = value?.scope?.model?.display_name ?? value?.model_name ?? value?.model;
-    const used = Number(value?.utilization ?? value?.percent);
-    if (model && Number.isFinite(used)) windows.push({ label: model, usedPercent: used, resetsAt: value?.resets_at ?? null, category: 'model' });
+    const model = extractModelLabel(value);
+    const used = Number(value?.utilization ?? value?.used_percent ?? value?.percent);
+    if (model && Number.isFinite(used)) {
+      windows.push({ label: model, usedPercent: used, resetsAt: value?.resets_at ?? value?.reset_at ?? null, category: 'model' });
+    }
   }
-  for (const value of data?.rate_limits ?? []) {
-    const detail = value?.detail ?? value;
-    const limit = Number(detail?.limit);
-    const remaining = Number(detail?.remaining);
-    const used = Number(detail?.used_percent ?? detail?.utilization);
-    const usedPercent = Number.isFinite(used) ? used : Number.isFinite(limit) && Number.isFinite(remaining) && limit > 0 ? ((limit - remaining) / limit) * 100 : null;
-    if (usedPercent === null && !Number.isFinite(limit) && !Number.isFinite(remaining)) continue;
-    windows.push({ label: value?.name ?? value?.label ?? 'Rate limit', usedPercent: usedPercent ?? 0, resetsAt: detail?.resets_at ?? detail?.reset_at ?? null, category: 'rate', ...(Number.isFinite(limit) ? { limit } : {}), ...(Number.isFinite(remaining) ? { remaining } : {}), unit: value?.unit ?? detail?.unit ?? 'requests' });
+  if (Array.isArray(data?.rate_limits)) {
+    for (const value of data.rate_limits) {
+      const parsed = parseRateLimitEntry(value);
+      if (parsed) windows.push(parsed);
+    }
+  } else if (data?.rate_limits && typeof data.rate_limits === 'object') {
+    for (const [key, value] of Object.entries(data.rate_limits)) {
+      if (!value || typeof value !== 'object') continue;
+      const parsed = parseRateLimitEntry(value, modelLabelFromKey(key));
+      if (parsed) windows.push(parsed);
+    }
+  }
+  for (const limit of data?.limits ?? []) {
+    const model = extractModelLabel(limit);
+    const label = model ?? limit?.kind ?? 'Limit';
+    const used = Number(limit?.percent ?? limit?.utilization);
+    if (!Number.isFinite(used)) continue;
+    const duplicate = windows.some((existing) => {
+      if (model) {
+        return existing.category === 'model' && existing.label.toLowerCase() === model.toLowerCase();
+      }
+      return !existing.category && canonicalBucketKey(existing.label) === canonicalBucketKey(label);
+    });
+    if (duplicate) continue;
+    windows.push({
+      label,
+      usedPercent: used,
+      resetsAt: limit?.resets_at ?? limit?.reset_at ?? null,
+      ...(model ? { category: 'model' } : {}),
+    });
   }
 
   let credits = null;
@@ -189,7 +255,7 @@ export async function fetchClaudeDesktopStatus() {
     ]);
     organizations = listed;
     activeOrganization = organizations.find((organization) => organizationId(organization) === activeId) ?? null;
-    return parseClaudeDesktopUsage(usage, activeOrganization);
+    return parseClaudeUsage(usage, activeOrganization);
   }
 
   organizations = await fetchOrganizations(headers);
@@ -197,5 +263,5 @@ export async function fetchClaudeDesktopStatus() {
   const id = organizationId(activeOrganization);
   if (!id) throw new Error('Claude Desktop session has no active organization');
   const usage = await httpJson(`https://claude.ai/api/organizations/${encodeURIComponent(id)}/usage`, { headers });
-  return parseClaudeDesktopUsage(usage, activeOrganization);
+  return parseClaudeUsage(usage, activeOrganization);
 }

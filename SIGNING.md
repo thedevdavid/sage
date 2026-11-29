@@ -90,3 +90,27 @@ codesign -dv --verbose=4 /Applications/sage.app   # expect Developer ID, not adh
 spctl -a -vvv -t install /Applications/sage.app   # expect: source=Notarized Developer ID
 xcrun stapler validate /Applications/sage.app     # expect: The validate action worked
 ```
+
+## Installed packaging layouts
+
+`cli/bin/sage.js` resolves `SKILL.md` across three layouts — keep all three
+working when changing CLI paths or packaging:
+
+- **Repo checkout**: `cli/bin/sage.js` → `../skills/sage/SKILL.md`
+- **npm package (`@thedevdavid/sage`)**: `bin/sage.js` → `skill/sage/SKILL.md`
+  (copied by `.github/workflows/release.yml` before `npm publish`)
+- **Homebrew formula (`thedevdavid/homebrew-tap/Formula/sage.rb`)**: installs
+  `cli/` into `libexec/` and `skills/sage/SKILL.md` into
+  `libexec/skills/sage/SKILL.md` (`bin/sage` wrapper invokes `libexec/bin/sage.js`)
+
+## Rotating `TAP_TOKEN`
+
+`Bump homebrew tap` in `.github/workflows/release.yml` pushes bumped
+`Formula/sage.rb` and `Casks/sage-app.rb` to `thedevdavid/homebrew-tap` using a
+fine-grained PAT stored as `TAP_TOKEN` (scoped solely to
+`thedevdavid/homebrew-tap`, `Contents: Read and write`). Fine-grained PATs
+expire periodically; rotate with:
+
+```bash
+gh secret set TAP_TOKEN --repo thedevdavid/sage
+```

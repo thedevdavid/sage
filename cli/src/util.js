@@ -1,4 +1,17 @@
-// Shared helpers for provider fetchers.
+// Shared helpers for provider fetchers and private local persistence.
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+// Atomically write sensitive JSON with 0700 parent dir and 0600 file permissions.
+export function writePrivateJson(filePath, value) {
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, filePath);
+}
 
 // Sum numeric values out of time-bucketed cost responses
 // (OpenAI /organization/costs, Anthropic /organizations/cost_report).
@@ -17,11 +30,49 @@ export function sumBuckets(data, pick) {
 // a refresh is safe for their own local credential store before surfacing an
 // actionable re-auth instruction.
 export function throwIfExpired(expiresAtMs, message) {
-  if (expiresAtMs && expiresAtMs < Date.now()) throw new Error(message);
+  if (expiresAtMs && expiresAtMs < Date.now()) {
+    const err = new Error(message);
+    err.status = 401;
+    throw err;
+  }
 }
 
 // Map a 401 from a subscription endpoint to the same re-auth instruction.
 export function rethrowIfUnauthorized(err, message) {
-  if (err.status === 401) throw new Error(message);
+  if (err.status === 401) {
+    const wrapped = new Error(message);
+    wrapped.status = 401;
+    throw wrapped;
+  }
   throw err;
+}
+
+export function isAuthFailure(err) {
+  if (err?.status === 401 || err?.status === 403) return true;
+  const msg = String(err?.message ?? '').toLowerCase();
+  return (
+    msg.includes('expired') ||
+    msg.includes('blocked') ||
+    msg.includes('access denied') ||
+    msg.includes('credentials found') ||
+    msg.includes('invalid api key') ||
+    msg.includes('unauthorized')
+  );
+}
+
+// Collapse Claude API bucket aliases (five_hour / session, seven_day / weekly_all)
+// to one canonical key for deduplication across parser & shared cache.
+const BUCKET_ALIASES = new Map([
+  ['session', 'session'],
+  ['five_hour', 'session'],
+  ['session (5h)', 'session'],
+  ['weekly', 'weekly'],
+  ['weekly_all', 'weekly'],
+  ['seven_day', 'weekly'],
+  ['weekly (all models)', 'weekly'],
+]);
+
+export function canonicalBucketKey(label) {
+  const lower = String(label ?? '').toLowerCase();
+  return BUCKET_ALIASES.get(lower) ?? lower;
 }

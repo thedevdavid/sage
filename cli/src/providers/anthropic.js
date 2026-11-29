@@ -7,6 +7,7 @@ const VERSION = '2023-06-01';
 // Anthropic exposes cost data via the Admin API (/v1/organizations/*), which
 // requires an admin key (sk-ant-admin...). A regular key can only be validated.
 export async function fetchStatus({ apiKey, adminKey }, cycle) {
+  if (!apiKey && !adminKey) throw new Error('no Anthropic API or admin key configured');
   const auth = (key) => ({ 'x-api-key': key, 'anthropic-version': VERSION });
 
   if (apiKey) {

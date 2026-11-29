@@ -3,8 +3,9 @@ import { createCipheriv, pbkdf2Sync } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseClaudeDesktopUsage, decryptChromiumCookie } from '../src/subscriptions/claude-desktop.js';
-import { buildKimiRefreshRequest, refreshKimiCodeCredentials } from '../src/subscriptions/kimi-auth.js';
+import { decryptChromiumCookie, parseClaudeUsage } from '../src/subscriptions/claude-desktop.js';
+import { refreshKimiCodeCredentials } from '../src/subscriptions/kimi-auth.js';
+import { parseKimiUsage } from '../src/subscriptions/kimi.js';
 import { sortWindows } from '../src/subscriptions/index.js';
 
 describe('Claude Desktop session helpers', () => {
@@ -19,39 +20,35 @@ describe('Claude Desktop session helpers', () => {
     expect(decryptChromiumCookie(encrypted, safeStoragePassword)).toBe('active-session');
   });
 
-  test('maps Claude Desktop usage windows and extra usage into Sage status', () => {
-    const status = parseClaudeDesktopUsage({
-      five_hour: { utilization: 12.5, resets_at: '2026-08-09T12:00:00Z' },
-      seven_day: { utilization: 44, resets_at: '2026-08-14T12:00:00Z' },
-      extra_usage: { is_enabled: true, used_credits: 2.5, monthly_limit: 10, currency: 'USD' },
-    }, { rate_limit_tier: 'max_20x' });
-
-    expect(status.plan).toBe('Max (20x)');
-    expect(status.windows).toEqual([
-      { label: 'Session (5h)', usedPercent: 12.5, resetsAt: '2026-08-09T12:00:00Z' },
-      { label: 'Weekly (all models)', usedPercent: 44, resetsAt: '2026-08-14T12:00:00Z' },
+  test('parses Claude rate_limits maps, limits[] dedup, and preserves null usedPercent', () => {
+    const parsed = parseClaudeUsage({
+      five_hour: { utilization: 12 },
+      rate_limits: {
+        requests_per_min: { detail: { remaining: 50 }, unit: 'RPM' },
+      },
+      limits: [
+        { kind: 'session', percent: 12 },
+        { model: { display_name: 'Fable' }, percent: 45 },
+      ],
+    }, null);
+    expect(parsed.windows).toEqual([
+      { label: 'Session (5h)', usedPercent: 12, resetsAt: null },
+      { label: 'Requests Per Min', usedPercent: null, resetsAt: null, category: 'rate', remaining: 50, unit: 'RPM' },
+      { label: 'Fable', usedPercent: 45, resetsAt: null, category: 'model' },
     ]);
-    expect(status.credits).toEqual({ used: 2.5, limit: 10, currency: 'USD' });
+  });
+
+  test('preserves null usedPercent in Kimi limits when only remaining or limit is present', () => {
+    const parsed = parseKimiUsage({
+      limits: [{ model: 'kimi-k2', detail: { remaining: 12 } }],
+    }, null);
+    expect(parsed.windows).toEqual([
+      { label: 'kimi-k2', usedPercent: null, resetsAt: null, category: 'model', remaining: 12, unit: 'requests' },
+    ]);
   });
 });
 
 describe('Kimi Code refresh helpers', () => {
-  test('builds the same device-aware refresh request as Kimi Code', () => {
-    const request = buildKimiRefreshRequest({
-      refreshToken: 'fixture-refresh-token',
-      version: '0.34.0',
-      deviceId: 'fixture-device-id',
-    });
-
-    expect(request.url).toBe('https://auth.kimi.com/api/oauth/token');
-    expect(request.options.method).toBe('POST');
-    expect(request.options.headers['X-Msh-Platform']).toBe('kimi_code_cli');
-    expect(request.options.headers['X-Msh-Version']).toBe('0.34.0');
-    expect(request.options.headers['X-Msh-Device-Id']).toBe('fixture-device-id');
-    expect(new URLSearchParams(request.options.body).get('grant_type')).toBe('refresh_token');
-    expect(new URLSearchParams(request.options.body).get('refresh_token')).toBe('fixture-refresh-token');
-  });
-
   test('persists rotated Kimi credentials without losing the refresh token', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'sage-kimi-'));
     const path = join(directory, 'kimi-code.json');

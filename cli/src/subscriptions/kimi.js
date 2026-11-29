@@ -26,7 +26,7 @@ export async function available() {
   return (await readKimiCodeCredentials()) !== null;
 }
 
-function parseKimiUsage(usage, me) {
+export function parseKimiUsage(usage, me) {
   const windows = [];
 
   const weekly = percent(usage?.usage?.used, usage?.usage?.limit);
@@ -51,7 +51,7 @@ function parseKimiUsage(usage, me) {
     if (usedPercent === null && !Number.isFinite(limit) && !Number.isFinite(remaining)) continue;
     const row = {
       label: model ?? windowLabel(entry?.window),
-      usedPercent: usedPercent ?? 0,
+      usedPercent,
       resetsAt: entry?.detail?.resetTime ?? entry?.detail?.reset_at ?? null,
       category: model ? 'model' : 'rate',
     };
@@ -64,14 +64,14 @@ function parseKimiUsage(usage, me) {
   const parallelLimit = Number(usage?.parallel?.limit);
   if (Number.isFinite(parallelLimit)) {
     const parallelRemaining = Number(usage?.parallel?.remaining);
-    const remaining = Number.isFinite(parallelRemaining) ? parallelRemaining : parallelLimit;
+    const hasRemaining = Number.isFinite(parallelRemaining);
     windows.push({
       label: 'Concurrency',
-      usedPercent: percent(parallelLimit - remaining, parallelLimit) ?? 0,
+      usedPercent: hasRemaining ? percent(parallelLimit - parallelRemaining, parallelLimit) : null,
       resetsAt: null,
       category: 'rate',
       limit: parallelLimit,
-      remaining,
+      ...(hasRemaining ? { remaining: parallelRemaining } : {}),
       unit: 'concurrent requests',
     });
   }

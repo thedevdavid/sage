@@ -6,6 +6,13 @@ function startOfDay(d) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
+function localDateString(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function daysInMonth(year, month) {
   return new Date(year, month + 1, 0).getDate();
 }
@@ -34,6 +41,8 @@ export function currentCycle(resetDay = 1, now = new Date()) {
     resetDay,
     start: start.toISOString(),
     end: end.toISOString(),
+    startDate: localDateString(start),
+    endDate: localDateString(end),
     daysInCycle,
     dayOfCycle,
     daysLeft: daysInCycle - dayOfCycle,

@@ -1,7 +1,7 @@
 {
   "name": "@thedevdavid/sage",
   "version": "0.3.2",
-  "description": "Local-only usage & billing-cycle tracker for LLM API keys and subscriptions (OpenAI, Anthropic/Claude, Google Gemini, Kimi, Cursor).",
+  "description": "Local-only usage & billing-cycle tracker for LLM API keys and subscriptions (OpenAI, Anthropic/Claude, Google Gemini, Antigravity, Kimi, Cursor).",
   "type": "module",
   "bin": {
     "sage": "bin/sage.js"
@@ -20,6 +20,7 @@
     "claude",
     "gemini",
     "google-gemini",
+    "antigravity",
     "kimi",
     "moonshot",
     "api-usage",

@@ -28,11 +28,11 @@ function windowLabel(seconds) {
   return `${Math.round(s / 60)}m window`;
 }
 
-function windowFrom(w, fallbackLabel) {
+function windowFrom(w, labelOverride) {
   const used = Number(w?.used_percent);
   if (!w || !Number.isFinite(used)) return null;
   return {
-    label: fallbackLabel ?? windowLabel(w.limit_window_seconds),
+    label: labelOverride ?? windowLabel(w.limit_window_seconds),
     usedPercent: used,
     resetsAt: w.reset_at ? new Date(Number(w.reset_at) * 1000).toISOString() : null,
   };

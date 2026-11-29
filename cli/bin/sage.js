@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, copyFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, copyFileSync, mkdirSync, existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -11,7 +11,19 @@ import { validateBillingTable } from '../src/providers/gemini.js';
 import { expandHome } from '../src/google-auth.js';
 import { SUBSCRIPTIONS, SUBSCRIPTION_NAMES, sortWindows } from '../src/subscriptions/index.js';
 import { installAntigravityHook, recordAntigravitySnapshot } from '../src/subscriptions/antigravity.js';
+import { isAuthFailure } from '../src/util.js';
 import { promptSecret, promptText } from '../src/prompt.js';
+import {
+  cleanLabel,
+  dim,
+  formatUsage,
+  printJson,
+  printRateLimitRows,
+  printStatus,
+  printSubscription,
+  staleTag,
+  startSpinner,
+} from '../src/format.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
@@ -21,17 +33,19 @@ const HELP = `sage — local-only usage & billing-cycle tracker for LLM API keys
 Usage: sage <command> [options]
 
 Commands:
-  status [--json]               Cycle + usage for API keys and subscriptions (default)
+  status [--json] [--force]     Cycle + usage for API keys and subscriptions (default)
   add <provider>                Add an API provider (${PROVIDER_NAMES.join(', ')})
-      [--key K] [--admin-key K]   (prompts securely when flags are omitted)
+      [--key K] [--admin-key K]   (prompts securely when flags are omitted; admin-key-only works for openai/anthropic)
       [--project P] [--billing-table P.D.T] [--service-account PATH] [--adc]
                                   (Google Cloud spend & quota options for gemini)
   remove <provider>             Remove an API-key provider
-  usage [name] [--json]         Detailed usage for one source or all of them
+  usage [name] [--json] [--force]
+                                Detailed usage for one source or all of them
                                 (names: ${PROVIDER_NAMES.join(', ')}, ${SUBSCRIPTION_NAMES.join(', ')})
-  cycle [--set-reset-day N]     Show billing cycle, or set the monthly reset day
-  hook install antigravity      Wire Antigravity CLI's statusLine hook to sage
-      [--force]                   (replaces an existing statusLine command)
+  cycle [--set-reset-day N] [--json]
+                                Show billing cycle, or set the monthly reset day
+  hook install antigravity [--force]
+                                Wire Antigravity CLI's statusLine hook to sage
   hook antigravity              Read Antigravity statusLine JSON from stdin (hook target)
   skill install [--project]     Install the sage agent skill (~/.agents/skills,
                                 or ./.agents/skills with --project)
@@ -41,28 +55,44 @@ Commands:
 API keys live in ~/.sage/config.json (chmod 600).
 Subscriptions (Claude Max, ChatGPT/Codex, Antigravity, Gemini CLI, Kimi Code,
 Cursor) are auto-detected from the desktop apps and CLIs installed on this
-machine. No account, no telemetry, no cloud.
+machine. Pass --force to bypass the 1-5m per-source subscription cache.
+No account, no telemetry, no cloud.
 `;
+
+const BOOLEAN_FLAGS = new Set(['json', 'adc', 'force', 'help', 'version']);
 
 function fail(message) {
   console.error(`error: ${message}`);
   process.exit(1);
 }
 
-function parseFlags(args) {
+export function parseFlags(args, command = 'status') {
   const flags = {};
   const positional = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg.startsWith('--')) {
-      const name = arg.slice(2);
-      const next = args[i + 1];
-      if (next !== undefined && !next.startsWith('--')) {
-        flags[name] = next;
-        i++;
-      } else {
-        flags[name] = true;
+      const eq = arg.indexOf('=');
+      if (eq !== -1) {
+        const name = arg.slice(2, eq);
+        const value = arg.slice(eq + 1);
+        const isBool = BOOLEAN_FLAGS.has(name) || (command === 'skill' && name === 'project');
+        if (!isBool && !value) throw new Error(`flag --${name} requires a value`);
+        flags[name] = value;
+        continue;
       }
+      const name = arg.slice(2);
+      const isBool = BOOLEAN_FLAGS.has(name) || (command === 'skill' && name === 'project');
+      if (isBool) {
+        flags[name] = true;
+        continue;
+      }
+      const next = args[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        throw new Error(`flag --${name} requires a value`);
+      }
+      flags[name] = next;
+      i++;
     } else {
       positional.push(arg);
     }
@@ -85,7 +115,8 @@ async function collectApiStatus(config, cycle, cache) {
         results[name] = status;
       } catch (err) {
         const cached = cache.api[name];
-        results[name] = cached
+        const useCache = cached && !isAuthFailure(err);
+        results[name] = useCache
           ? { ...cached, stale: true, error: err.message }
           : { ok: false, usageAvailable: false, usage: null, note: null, error: err.message };
       }
@@ -96,7 +127,7 @@ async function collectApiStatus(config, cycle, cache) {
 
 // --- Subscriptions (auto-detected from local CLI credentials) ---
 
-async function collectSubscriptionStatus(cache) {
+async function collectSubscriptionStatus(cache, { force = false } = {}) {
   const detected = [];
   for (const name of SUBSCRIPTION_NAMES) {
     try {
@@ -112,7 +143,7 @@ async function collectSubscriptionStatus(cache) {
       const sub = SUBSCRIPTIONS[name];
       const cached = cache.subscriptions[name];
       const age = cached?.fetchedAt ? Date.now() - new Date(cached.fetchedAt).getTime() : Infinity;
-      if (cached && age < sub.minIntervalMs) {
+      if (!force && cached && cached.ok === true && !cached.error && age < sub.minIntervalMs) {
         results[name] = { ...cached, windows: sortWindows(cached.windows) };
         return;
       }
@@ -123,7 +154,8 @@ async function collectSubscriptionStatus(cache) {
         cache.subscriptions[name] = status;
         results[name] = status;
       } catch (err) {
-        results[name] = cached
+        const useCache = cached && cached.ok === true && !cached.error && !isAuthFailure(err);
+        results[name] = useCache
           ? { ...cached, windows: sortWindows(cached.windows), stale: true, error: err.message }
           : { kind: 'subscription', ok: false, plan: null, windows: [], credits: null, note: null, error: err.message };
       }
@@ -132,184 +164,16 @@ async function collectSubscriptionStatus(cache) {
   return { results, detected };
 }
 
-async function collectStatus() {
+async function collectStatus({ force = false } = {}) {
   const config = loadConfig();
   const cycle = currentCycle(config.cycleResetDay);
   const cache = loadCache();
   const [api, subs] = await Promise.all([
     collectApiStatus(config, cycle, cache),
-    collectSubscriptionStatus(cache),
+    collectSubscriptionStatus(cache, { force }),
   ]);
   saveCache(cache);
   return { cycle, api: api.results, subscriptions: subs.results, configured: api.configured, detected: subs.detected };
-}
-
-// --- formatting ---
-
-const TTY = process.stdout.isTTY;
-const ANSI = { reset: '\x1b[0m', bold: '\x1b[1m', dim: '\x1b[2m', green: '\x1b[32m', yellow: '\x1b[33m', red: '\x1b[31m' };
-const BRAND = { claude: 208, codex: 35, antigravity: 45, 'gemini-cli': 39, 'kimi-code': 63, cursor: 250 };
-const paint = (color, text) => (TTY ? ANSI[color] + text + ANSI.reset : text);
-const paint256 = (n, text) => (TTY ? `\x1b[38;5;${n}m${text}\x1b[0m` : text);
-const bold = (text) => paint('bold', text);
-const dim = (text) => paint('dim', text);
-const staleTag = (status) => (status?.stale ? ` ${paint('yellow', '· cached')}` : '');
-
-// What matters at a glance: how much room is LEFT.
-function usageBar(usedPercent, width = 16) {
-  const used = Math.min(100, Math.max(0, Number(usedPercent) || 0));
-  const left = 100 - used;
-  const filled = Math.round((used / 100) * width);
-  const color = left <= 10 ? 'red' : left <= 35 ? 'yellow' : 'green';
-  return paint(color, '█'.repeat(filled) + '░'.repeat(width - filled));
-}
-
-function formatUsage(status) {
-  if (!status) return 'no data yet — run `sage status` online once';
-  if (status.error) return paint('red', `error: ${status.error}`);
-  if (!status.ok) return 'invalid key';
-  const u = status.usage;
-  if (u && u.spent != null) {
-    const amount = u.currency && u.currency !== 'USD'
-      ? `${u.spent.toFixed(2)} ${u.currency}`
-      : `$${u.spent.toFixed(2)}`;
-    const reqs = u.requests != null ? ` · ${Number(u.requests).toLocaleString('en-US')} reqs` : '';
-    return `${amount} spent this cycle${reqs}`;
-  }
-  if (u && u.balance != null) return `${u.balance} ${u.currency} balance`;
-  if (u && u.requests != null) {
-    return `${Number(u.requests).toLocaleString('en-US')} reqs this cycle`;
-  }
-  return status.note ?? 'no usage data';
-}
-
-function formatReset(resetsAt) {
-  if (!resetsAt) return '';
-  const date = new Date(resetsAt);
-  const diffMs = date.getTime() - Date.now();
-  if (diffMs <= 0) return 'resets soon';
-  const hours = Math.floor(diffMs / 3_600_000);
-  const minutes = Math.round((diffMs % 3_600_000) / 60_000);
-  if (hours >= 48) return date.toISOString().slice(0, 10);
-  if (hours >= 1) return `${hours}h ${minutes}m`;
-  return `${minutes}m`;
-}
-
-function cleanLabel(label) {
-  return String(label).replace('(all models)', '').trim();
-}
-
-function formatLimitNumber(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return null;
-  return Number.isInteger(number) ? String(number) : number.toFixed(1).replace(/\.0$/, '');
-}
-
-function printRateLimitRows(rows, labelWidth) {
-  if (!rows.length) return;
-  console.log(`  ${dim('Rate limits')}`);
-  for (const row of rows) {
-    const label = cleanLabel(row.label).padEnd(labelWidth);
-    const remaining = formatLimitNumber(row.remaining);
-    const limit = formatLimitNumber(row.limit);
-    const unit = row.unit ?? 'requests';
-    const value = remaining !== null && limit !== null
-      ? `${remaining}/${limit} ${unit}`
-      : limit !== null
-        ? `${limit} ${unit}`
-        : `${Math.max(0, Math.round(100 - (Number(row.usedPercent) || 0)))}% left`;
-    const reset = formatReset(row.resetsAt);
-    console.log(`    ${label} ${value}${reset ? dim(` · ${reset}`) : ''}`);
-  }
-}
-
-function printSubscription(name, status, labelWidth) {
-  const brand = BRAND[name] ?? 15;
-  const cached = status?.stale ? ` ${paint('yellow', '· cached')}` : '';
-  console.log(`${paint256(brand, '●')} ${paint256(brand, bold(name))}${status?.plan ? dim(` · ${status.plan}`) : ''}${cached}`);
-  if (!status) {
-    console.log(`  ${dim('no data yet')}`);
-    return;
-  }
-  // An error (e.g. expired session) always wins over stale cached numbers —
-  // showing old percentages reads as live data.
-  if (status.error) {
-    console.log(`  ${paint('red', status.error)}`);
-    return;
-  }
-  const windows = status.windows ?? [];
-  const quotaWindows = windows.filter((window) => window.category !== 'model' && window.category !== 'rate');
-  for (const w of quotaWindows) {
-    const left = Math.max(0, Math.round(100 - (Number(w.usedPercent) || 0)));
-    const reset = formatReset(w.resetsAt);
-    console.log(
-      `  ${cleanLabel(w.label).padEnd(labelWidth)} ${usageBar(w.usedPercent)} ${String(left + '% left').padStart(8)}${reset ? dim(` · ${reset}`) : ''}`,
-    );
-  }
-  const modelLimits = windows.filter((window) => window.category === 'model');
-  if (modelLimits.length) {
-    console.log(`  ${dim('Model limits')}`);
-    for (const w of modelLimits) {
-      const left = Math.max(0, Math.round(100 - (Number(w.usedPercent) || 0)));
-      const reset = formatReset(w.resetsAt);
-      console.log(
-        `    ${cleanLabel(w.label).padEnd(labelWidth)} ${usageBar(w.usedPercent)} ${String(left + '% left').padStart(8)}${reset ? dim(` · ${reset}`) : ''}`,
-      );
-    }
-  }
-  printRateLimitRows(windows.filter((window) => window.category === 'rate'), labelWidth);
-  if (status.credits?.balance != null) console.log(`  ${'credits'.padEnd(12)} $${status.credits.balance}`);
-  if (status.credits?.used != null) {
-    console.log(`  ${'extra usage'.padEnd(12)} $${status.credits.used}${status.credits.limit != null ? `/$${status.credits.limit}` : ''}`);
-  }
-}
-
-function printStatus({ cycle, api, subscriptions, configured, detected }) {
-  if (configured.length === 0 && detected.length === 0) {
-    console.log('No API keys configured and no subscriptions detected.');
-    console.log('Add a key:  sage add openai   (or anthropic, gemini, kimi)');
-    console.log('Subscriptions appear automatically once Claude Desktop, Claude Code, Codex, Gemini CLI, Kimi Code, or Cursor is signed in.');
-    return;
-  }
-  // One global label column so bars and dates align across providers.
-  const labelWidth = Math.max(
-    8,
-    ...detected.flatMap((name) => (subscriptions[name]?.windows ?? []).map((w) => cleanLabel(w.label).length)),
-    ...configured.flatMap((name) => (api[name]?.quotas ?? []).map((q) => cleanLabel(q.label).length)),
-  );
-  for (const name of detected) {
-    printSubscription(name, subscriptions[name], labelWidth);
-  }
-  if (configured.length > 0) {
-    if (detected.length > 0) console.log();
-    console.log(bold('API keys'));
-    for (const name of configured) {
-      const status = api[name];
-      console.log(`  ${name.padEnd(10)} ${formatUsage(status)}${staleTag(status)}`);
-      if (!status?.error && status?.quotas?.length) {
-        printRateLimitRows(status.quotas.slice(0, 5), labelWidth);
-      }
-    }
-    console.log(dim(`  cycle: day ${cycle.dayOfCycle}/${cycle.daysInCycle} · resets ${cycle.end.slice(0, 10)} (${cycle.daysLeft}d left)`));
-  }
-}
-
-// Minimal spinner so live fetches feel instant (TTY only).
-function startSpinner(text = 'fetching usage') {
-  if (!TTY) return () => {};
-  const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-  let i = 0;
-  const id = setInterval(() => {
-    process.stderr.write(`\r${dim(frames[i++ % frames.length] + ' ' + text + '…')}`);
-  }, 80);
-  return () => {
-    clearInterval(id);
-    process.stderr.write(`\r${' '.repeat(text.length + 6)}\r`);
-  };
-}
-
-function printJson(payload) {
-  console.log(JSON.stringify(payload, null, 2));
 }
 
 const ALL_NAMES = [...PROVIDER_NAMES, ...SUBSCRIPTION_NAMES];
@@ -317,7 +181,7 @@ const ALL_NAMES = [...PROVIDER_NAMES, ...SUBSCRIPTION_NAMES];
 const COMMANDS = {
   async status({ flags }) {
     const stop = flags.json ? () => {} : startSpinner();
-    const data = await collectStatus();
+    const data = await collectStatus({ force: Boolean(flags.force) });
     stop();
     if (flags.json) printJson({ cycle: data.cycle, api: data.api, subscriptions: data.subscriptions });
     else printStatus(data);
@@ -328,6 +192,7 @@ const COMMANDS = {
     if (!name || !isProvider(name)) fail(`unknown provider "${name ?? ''}" — use one of: ${PROVIDER_NAMES.join(', ')}`);
 
     const providerConfig = {};
+    let clearKeys = [];
     if (name === 'gemini') {
       const hasFlagInput = Boolean(
         flags.key || flags.project || flags['billing-table'] || flags['service-account'] || flags.adc,
@@ -353,22 +218,31 @@ const COMMANDS = {
         const resolved = expandHome(serviceAccountPath);
         if (!existsSync(resolved)) fail(`service account JSON file not found: ${resolved}`);
         providerConfig.serviceAccountPath = serviceAccountPath;
+        if (!useAdc) clearKeys.push('useAdc');
       }
       if (apiKey) providerConfig.apiKey = apiKey;
       if (projectId) providerConfig.projectId = String(projectId).trim();
-      if (useAdc) providerConfig.useAdc = true;
-    } else {
-      const hasFlagInput = Boolean(flags.key || flags['admin-key']);
-      const apiKey = flags.key ?? (await promptSecret(`API key for ${name}: `));
+      if (useAdc) {
+        providerConfig.useAdc = true;
+        if (!serviceAccountPath) clearKeys.push('serviceAccountPath');
+      }
+    } else if (name === 'kimi') {
+      const apiKey = flags.key ?? (await promptSecret('API key for kimi: '));
       if (!apiKey) fail('no API key provided');
       providerConfig.apiKey = apiKey;
-
-      const adminKey = flags['admin-key'] ?? (hasFlagInput ? '' : await promptSecret(`Admin key for ${name} (optional, Enter to skip): `));
+    } else {
+      const hasFlagInput = Boolean(flags.key || flags['admin-key']);
+      const apiKey = flags.key ?? (hasFlagInput ? '' : await promptSecret(`API key for ${name} (optional if providing admin key, Enter to skip): `));
+      const adminKey = flags['admin-key'] ?? (hasFlagInput ? '' : await promptSecret(`Admin key for ${name} (optional, enables spend, Enter to skip): `));
+      if (!apiKey && !adminKey) fail(`provide at least --key or --admin-key for ${name}`);
+      if (apiKey) providerConfig.apiKey = apiKey;
       if (adminKey) providerConfig.adminKey = adminKey;
     }
 
     const config = loadConfig();
-    config.providers[name] = { ...config.providers[name], ...providerConfig };
+    const merged = { ...config.providers[name], ...providerConfig };
+    for (const k of clearKeys) delete merged[k];
+    config.providers[name] = merged;
     saveConfig(config);
 
     console.log(`validating ${name}...`);
@@ -405,7 +279,7 @@ const COMMANDS = {
       fail(`unknown source "${name}" — use one of: ${ALL_NAMES.join(', ')}`);
     }
     const stop = flags.json ? () => {} : startSpinner();
-    const data = await collectStatus();
+    const data = await collectStatus({ force: Boolean(flags.force) });
     stop();
     if (flags.json) {
       if (!name) {
@@ -422,8 +296,8 @@ const COMMANDS = {
       if (isApi && !data.configured.includes(name)) fail(`${name} is not configured — run: sage add ${name}`);
       if (!isApi && !data.detected.includes(name)) fail(`${name} was not detected on this machine`);
       if (isApi) {
-        console.log(`${name}: ${formatUsage(status)}`);
-        if (!status?.error && status?.quotas?.length) {
+        console.log(`${name}: ${formatUsage(status)}${staleTag(status)}`);
+        if ((!status?.error || status?.stale) && status?.quotas?.length) {
           const width = Math.max(8, ...status.quotas.map((q) => cleanLabel(q.label).length));
           printRateLimitRows(status.quotas, width);
         }
@@ -440,7 +314,8 @@ const COMMANDS = {
   async cycle({ flags }) {
     const config = loadConfig();
     if (flags['set-reset-day'] !== undefined) {
-      const day = Number(flags['set-reset-day']);
+      const raw = flags['set-reset-day'];
+      const day = typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
       if (!Number.isInteger(day) || day < 1 || day > 31) fail('reset day must be an integer between 1 and 31');
       config.cycleResetDay = day;
       saveConfig(config);
@@ -453,8 +328,8 @@ const COMMANDS = {
       return;
     }
     console.log(`reset day:   ${cycle.resetDay} of each month`);
-    console.log(`cycle start: ${cycle.start.slice(0, 10)}`);
-    console.log(`cycle end:   ${cycle.end.slice(0, 10)}`);
+    console.log(`cycle start: ${cycle.startDate}`);
+    console.log(`cycle end:   ${cycle.endDate}`);
     console.log(`today:       day ${cycle.dayOfCycle} of ${cycle.daysInCycle} (${cycle.daysLeft} days left)`);
   },
 
@@ -521,14 +396,28 @@ async function main() {
     return;
   }
 
-  const [command = 'status', ...rest] = args;
+  // Treat bare flags like `sage --json` as arguments to the default `status` command.
+  const first = args[0];
+  const command = !first || first.startsWith('--') ? 'status' : first;
+  const rest = !first || first.startsWith('--') ? args : args.slice(1);
   const handler = COMMANDS[command];
   if (!handler) {
     process.stdout.write(HELP);
-    if (command !== 'status') process.exitCode = 1;
+    process.exitCode = 1;
     return;
   }
-  await handler(parseFlags(rest));
+  await handler(parseFlags(rest, command));
 }
 
-main().catch((err) => fail(err.message));
+function isMainEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return process.argv[1] === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isMainEntry()) {
+  main().catch((err) => fail(err.message));
+}

@@ -6,6 +6,7 @@ const BASE = 'https://api.openai.com';
 // OpenAI only exposes cost/usage data through organization endpoints that
 // require an Admin key. A regular key can only be validated.
 export async function fetchStatus({ apiKey, adminKey }, cycle) {
+  if (!apiKey && !adminKey) throw new Error('no OpenAI API or admin key configured');
   const auth = (key) => ({ Authorization: `Bearer ${key}` });
 
   if (apiKey) {

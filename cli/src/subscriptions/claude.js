@@ -5,7 +5,7 @@ import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { httpJson } from '../http.js';
 import { throwIfExpired, rethrowIfUnauthorized } from '../util.js';
-import { fetchClaudeDesktopStatus, parseClaudeDesktopUsage, readClaudeDesktopCookies } from './claude-desktop.js';
+import { fetchClaudeDesktopStatus, parseClaudeUsage, readClaudeDesktopCookies } from './claude-desktop.js';
 
 const execFileP = promisify(execFile);
 const EXPIRED_ERROR = 'Claude Code session expired — open Claude Code once to refresh it';
@@ -71,19 +71,26 @@ async function fetchClaudeCodeStatus() {
     rethrowIfUnauthorized(err, EXPIRED_ERROR);
   }
 
-  return { ...parseClaudeDesktopUsage(data, null), plan: planName(oauth) };
+  return { ...parseClaudeUsage(data, null), plan: planName(oauth) };
 }
 
 export async function fetchStatus() {
+  // Explicit CLAUDE_CODE_OAUTH_TOKEN env override takes precedence over Claude Desktop cookies.
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+    return fetchClaudeCodeStatus();
+  }
   if (await readClaudeDesktopCookies()) {
     try {
       return await fetchClaudeDesktopStatus();
     } catch (err) {
       if (err.status === 401 || err.status === 403) {
-        if (err.status === 403) {
-          throw new Error('Claude Desktop request was blocked — try Refresh now');
-        }
-        throw new Error('Claude Desktop session expired — open Claude Desktop once to refresh it');
+        const wrapped = new Error(
+          err.status === 403
+            ? 'Claude Desktop request was blocked — try `sage --force` or reopen Claude Desktop'
+            : 'Claude Desktop session expired — open Claude Desktop once to refresh it',
+        );
+        wrapped.status = err.status;
+        throw wrapped;
       }
       throw err;
     }

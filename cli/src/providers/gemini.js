@@ -204,8 +204,8 @@ function monitoringUrl(projectId, params) {
   return `${MONITORING_BASE}/projects/${encodeURIComponent(projectId)}/timeSeries?${qs.toString()}`;
 }
 
-async function fetchMonitoringSummary(projectId, cycle, headers, { httpJsonImpl, now }) {
-  const nowMs = now();
+async function fetchMonitoringSummary(projectId, cycle, headers) {
+  const nowMs = Date.now();
   const cycleEndMs = Math.min(nowMs, new Date(cycle.end).getTime());
   const nowIso = new Date(nowMs).toISOString();
   const tenMinAgoIso = new Date(nowMs - 10 * 60_000).toISOString();
@@ -235,9 +235,9 @@ async function fetchMonitoringSummary(projectId, cycle, headers, { httpJsonImpl,
   });
 
   const [usageData, limitData, requestData] = await Promise.all([
-    httpJsonImpl(usageUrl, { headers }).catch(() => null),
-    httpJsonImpl(limitUrl, { headers }).catch(() => null),
-    httpJsonImpl(requestUrl, { headers }),
+    httpJson(usageUrl, { headers }).catch(() => null),
+    httpJson(limitUrl, { headers }).catch(() => null),
+    httpJson(requestUrl, { headers }),
   ]);
   return parseMonitoringQuotas(usageData, limitData, requestData);
 }
@@ -246,13 +246,9 @@ async function fetchMonitoringSummary(projectId, cycle, headers, { httpJsonImpl,
 // expose no spend or guaranteed rate-limit headers. Authoritative cycle spend
 // comes from GCP Cloud Billing BigQuery export, and project-level RPM/TPM/RPD
 // quotas & request counts come from Cloud Monitoring via ADC or a service account.
-export async function fetchStatus(
-  { apiKey, projectId, billingTable, serviceAccountPath, useAdc },
-  cycle,
-  { httpJsonImpl = httpJson, getTokenImpl = getGoogleAccessToken, now = Date.now } = {},
-) {
+export async function fetchStatus({ apiKey, projectId, billingTable, serviceAccountPath, useAdc }, cycle) {
   if (apiKey) {
-    await httpJsonImpl(`${GEMINI_API_BASE}/v1/models`, {
+    await httpJson(`${GEMINI_API_BASE}/v1/models`, {
       headers: { 'x-goog-api-key': apiKey },
     });
   }
@@ -271,7 +267,7 @@ export async function fetchStatus(
     };
   }
 
-  const token = await getTokenImpl({ serviceAccountPath, useAdc });
+  const token = await getGoogleAccessToken({ serviceAccountPath, useAdc });
   const effectiveProject = projectId || token.projectId || null;
   const gcpHeaders = {
     Authorization: `Bearer ${token.accessToken}`,
@@ -292,14 +288,14 @@ export async function fetchStatus(
   if (billingTable) {
     const req = buildBigQuerySpendRequest(billingTable, cycle, projectId || null);
     tasks.push(
-      httpJsonImpl(req.url, { method: 'POST', headers: gcpHeaders, body: req.body }).then((data) => {
+      httpJson(req.url, { method: 'POST', headers: gcpHeaders, body: req.body }).then((data) => {
         spend = parseBigQuerySpend(data);
       }),
     );
   }
   if (effectiveProject) {
     tasks.push(
-      fetchMonitoringSummary(effectiveProject, cycle, gcpHeaders, { httpJsonImpl, now }).then((res) => {
+      fetchMonitoringSummary(effectiveProject, cycle, gcpHeaders).then((res) => {
         monitoring = res;
       }),
     );

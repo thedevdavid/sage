@@ -6,7 +6,7 @@
     <title>sage — know your LLM usage at a glance</title>
     <meta
       name="description"
-      content="sage is a tiny open-source CLI + macOS menu bar app that shows subscription and API usage for Claude, Codex, Gemini CLI, Kimi Code, Cursor, OpenAI, Anthropic, Google Gemini and Kimi. Local-only. No signup, no server, no tracking."
+      content="sage is a tiny open-source CLI + macOS menu bar app that shows subscription and API usage for Claude, Codex, Antigravity, Gemini CLI, Kimi Code, Cursor, OpenAI, Anthropic, Google Gemini and Kimi. Local-only. No signup, no server, no tracking."
     />
     <link
       rel="icon"
@@ -117,20 +117,24 @@
           </h1>
           <p class="max-w-xl text-lg text-muted-foreground">
             A tiny open-source CLI and macOS menu bar app that tracks your
-            <strong class="text-foreground">subscriptions</strong> (Claude Max, Codex, Gemini CLI, Kimi Code, Cursor)
+            <strong class="text-foreground">subscriptions</strong> (Claude Max, Codex, Antigravity, Gemini CLI, Kimi Code, Cursor)
             and your <strong class="text-foreground">API keys</strong> (OpenAI, Anthropic, Google Gemini, Kimi) —
             cycle, usage, and reset times. Everything stays on your machine.
             No signup, no server, no database, no tracking.
           </p>
         </div>
-        <picture class="shrink-0">
-          <source srcset="assets/menubar-dark.png" media="(prefers-color-scheme: dark)" />
+        <div class="shrink-0">
           <img
             src="assets/menubar-light.png"
-            alt="sage menu bar app showing subscription usage bars for Claude, Codex, Kimi Code and Cursor"
-            class="w-72 sm:w-96"
+            alt="sage menu bar app showing subscription usage bars for Claude, Codex, Antigravity, Gemini CLI, Kimi Code and Cursor"
+            class="w-72 sm:w-96 dark:hidden"
           />
-        </picture>
+          <img
+            src="assets/menubar-dark.png"
+            alt="sage menu bar app showing subscription usage bars for Claude, Codex, Antigravity, Gemini CLI, Kimi Code and Cursor"
+            class="hidden w-72 sm:w-96 dark:block"
+          />
+        </div>
       </header>
 
       <section class="flex flex-col gap-4">
@@ -144,15 +148,15 @@
   Weekly       <span class="text-ok">████████░░░░░░░░</span> <span class="text-ok">52% left</span> <span class="text-muted-foreground">· 3d 4h</span>
   Session (5h) <span class="text-ok">██░░░░░░░░░░░░░░</span> <span class="text-ok">87% left</span> <span class="text-muted-foreground">· 2h 10m</span>
 <span class="text-codex">● <strong>codex</strong></span> <span class="text-muted-foreground">· Pro</span>
-  Weekly              <span class="text-ok">██████░░░░░░░░░░</span> <span class="text-ok">41% left</span> <span class="text-muted-foreground">· 2026-08-08</span>
+  Weekly              <span class="text-ok">█████████░░░░░░░</span> <span class="text-ok">41% left</span> <span class="text-muted-foreground">· 2026-08-08</span>
   GPT-5.3-Codex-Spark <span class="text-ok">████████░░░░░░░░</span> <span class="text-ok">52% left</span> <span class="text-muted-foreground">· 2026-08-10</span>
 <span class="text-gemini">● <strong>gemini-cli</strong></span> <span class="text-muted-foreground">· Google AI Pro</span>
   gemini-4-hydrogen   <span class="text-ok">███░░░░░░░░░░░░░</span> <span class="text-ok">82% left</span> <span class="text-muted-foreground">· 18h 12m</span>
 <span class="text-kimi">● <strong>kimi-code</strong></span> <span class="text-muted-foreground">· Vivace</span>
-  Weekly        <span class="text-warn">██████░░░░░░░░</span> <span class="text-warn">38% left</span> <span class="text-muted-foreground">· 2026-08-07</span>
+  Weekly        <span class="text-ok">██████████░░░░░░</span> <span class="text-ok">38% left</span> <span class="text-muted-foreground">· 2026-08-07</span>
   5h rate limit <span class="text-ok">█░░░░░░░░░░░░░░░</span> <span class="text-ok">94% left</span> <span class="text-muted-foreground">· 4h 35m</span>
 <span class="text-cursor">● <strong>cursor</strong></span> <span class="text-muted-foreground">· Pro</span>
-  Monthly  <span class="text-warn">█████░░░░░░░░░░░</span> <span class="text-warn">34% left</span> <span class="text-muted-foreground">· 2026-08-06</span>
+  Monthly  <span class="text-warn">███████████░░░░░</span> <span class="text-warn">34% left</span> <span class="text-muted-foreground">· 2026-08-06</span>
 
 <strong>API keys</strong>
   openai     $12.40 spent this cycle
@@ -167,8 +171,9 @@
           <div class="flex flex-col gap-2">
             <h3 class="text-sm font-semibold">Subscriptions — auto-detected</h3>
             <p class="text-sm text-muted-foreground">
-              Nothing to configure. If the tool is signed in on your machine, sage reads its
-              local credentials <em>read-only</em> and shows plan, usage windows, and reset times.
+              Nothing to configure for local sessions. sage reads existing credentials without
+              opening a browser (refreshing only Kimi Code's local OAuth token via its own store)
+              and shows plan, usage windows, credits, and reset times.
             </p>
             <ul class="list-disc pl-5 text-sm text-muted-foreground">
               <li><strong class="text-foreground">Claude</strong> — Max/Pro, session + weekly limits</li>
@@ -226,14 +231,18 @@
       <section class="flex flex-col gap-4">
         <h2 class="text-sm font-semibold uppercase tracking-widest text-primary">Usage</h2>
         <div class="rounded-xl border border-border bg-card">
-          <pre class="overflow-x-auto p-4 font-mono text-xs leading-relaxed">sage status [--json]              cycle + usage for keys and subscriptions (default)
+          <pre class="overflow-x-auto p-4 font-mono text-xs leading-relaxed">sage status [--json] [--force]    cycle + usage for keys and subscriptions (default)
 sage add &lt;provider&gt;               add an API provider: openai, anthropic, gemini, kimi
-    [--key K] [--admin-key K]     prompts securely when flags are omitted;
+    [--key K] [--admin-key K]     prompts securely when flags are omitted (admin-key-only works for openai/anthropic)
     [--project P] [--billing-table P.D.T] [--service-account PATH] [--adc]
 sage remove &lt;provider&gt;            remove an API-key provider
-sage usage [name] [--json]        detailed usage for one source or all:
-                                  openai, anthropic, gemini, kimi, claude, codex, gemini-cli, kimi-code, cursor
-sage cycle [--set-reset-day N]    show billing cycle, or set the monthly reset day
+sage usage [name] [--json] [--force]
+                                  detailed usage for one source or all:
+                                  openai, anthropic, gemini, kimi, claude, codex, antigravity, gemini-cli, kimi-code, cursor
+sage cycle [--set-reset-day N] [--json]
+                                  show billing cycle, or set the monthly reset day
+sage hook install antigravity [--force]
+                                  wire Antigravity CLI's statusLine hook to sage
 sage skill install [--project]    install the agent skill (~/.agents/skills,
                                   or ./.agents/skills with --project)
 sage help                         show help
@@ -246,7 +255,7 @@ sage version                      show version</pre>
         <ul class="list-disc pl-5 text-sm text-muted-foreground">
           <li>Keys live in <code>~/.sage/config.json</code> (chmod 600). Subscription credentials and Google Cloud ADC/service-account files stay in their own local stores.</li>
           <li>The only network calls are to the providers' own APIs. No accounts, no sync, no analytics, no dependencies.</li>
-          <li>The CLI and the menu bar app share two JSON files. That's the entire architecture.</li>
+          <li>The CLI and the menu bar app share local JSON files in <code>~/.sage/</code>. That's the entire architecture.</li>
         </ul>
       </section>
 

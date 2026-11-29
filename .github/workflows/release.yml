@@ -26,6 +26,8 @@ jobs:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
+      - uses: oven-sh/setup-bun@v2
+
       - name: Upgrade npm # trusted publishing needs npm >= 11.5.1
         run: npm install -g npm@latest
 
@@ -40,13 +42,8 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Smoke test CLI
-        run: |
-          export HOME=$(mktemp -d)
-          node cli/bin/sage.js version
-          node cli/bin/sage.js cycle
-          node cli/bin/sage.js status --json | node -e "JSON.parse(require('fs').readFileSync(0))"
-          node cli/bin/sage.js skill install
+      - name: Run CLI & Swift checks
+        run: SKIP_XCODEBUILD=1 ./scripts/check.sh
 
       # Signs with Developer ID when the secrets are present, otherwise falls
       # back to an ad-hoc signature (which macOS blocks on first launch).
@@ -121,8 +118,12 @@ jobs:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           app=build-release/Build/Products/Release/sage.app
-          if [ "$SIGN_IDENTITY" = "-" ] || [ -z "$APPLE_ID" ]; then
+          if [ "$SIGN_IDENTITY" = "-" ]; then
             echo "::warning::Skipping notarization — app is ad-hoc signed"
+            exit 0
+          fi
+          if [ -z "$APPLE_ID" ]; then
+            echo "::warning::Skipping notarization — APPLE_ID secret is not set"
             exit 0
           fi
 

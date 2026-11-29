@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { writePrivateJson } from '../util.js';
 
 export const HOOK_COMMAND = 'sage hook antigravity';
 
@@ -104,12 +105,7 @@ export function recordAntigravitySnapshot(
     updatedAt: now(),
   };
 
-  const dir = dirname(path);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-  chmodSync(tmp, 0o600);
-  renameSync(tmp, path);
+  writePrivateJson(path, next);
   return next;
 }
 
@@ -189,7 +185,7 @@ export function parseAntigravitySnapshot(snapshot) {
     if (Number.isFinite(amount)) {
       windows.push({
         label,
-        usedPercent: 0,
+        usedPercent: null,
         resetsAt,
         category: 'rate',
         remaining: amount,
