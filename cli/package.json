@@ -1,6 +1,6 @@
 {
   "name": "@thedevdavid/sage",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local-only usage & billing-cycle tracker for LLM API keys and subscriptions (OpenAI, Anthropic/Claude, Google Gemini, Kimi, Cursor).",
   "type": "module",
   "bin": {
