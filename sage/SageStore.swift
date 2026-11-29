@@ -286,6 +286,65 @@ nonisolated private func createServiceAccountJWT(_ creds: [String: Any]) throws 
     return "\(unsigned).\(base64url(sig))"
 }
 
+nonisolated private func gcloudConfigDir() -> URL {
+    if let custom = ProcessInfo.processInfo.environment["CLOUDSDK_CONFIG"], !custom.isEmpty {
+        return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+    }
+    return homeDir(".config", "gcloud")
+}
+
+nonisolated private func gcloudDefaultProject() -> String? {
+    let env = ProcessInfo.processInfo.environment
+    for key in ["GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT"] {
+        if let value = env[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+            return value
+        }
+    }
+    let dir = gcloudConfigDir()
+    let active = (try? String(contentsOf: dir.appendingPathComponent("active_config"), encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let configName = (active?.isEmpty == false) ? active! : "default"
+    guard let raw = try? String(contentsOf: dir.appendingPathComponent("configurations").appendingPathComponent("config_\(configName)"), encoding: .utf8) else {
+        return nil
+    }
+    var inCore = false
+    for line in raw.split(separator: "\n") {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
+            inCore = trimmed.lowercased() == "[core]"
+            continue
+        }
+        guard inCore, trimmed.hasPrefix("project") else { continue }
+        let parts = trimmed.split(separator: "=", maxSplits: 1)
+        if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "project" {
+            let value = parts[1].trimmingCharacters(in: .whitespaces)
+            if !value.isEmpty { return value }
+        }
+    }
+    return nil
+}
+
+nonisolated private func hasGcloudCredentials() -> Bool {
+    let env = ProcessInfo.processInfo.environment
+    if let envPath = env["GOOGLE_APPLICATION_CREDENTIALS"], !envPath.isEmpty,
+       FileManager.default.fileExists(atPath: (envPath as NSString).expandingTildeInPath) {
+        return true
+    }
+    let dir = gcloudConfigDir()
+    return FileManager.default.fileExists(atPath: dir.appendingPathComponent("application_default_credentials.json").path)
+        || FileManager.default.fileExists(atPath: dir.appendingPathComponent("credentials.db").path)
+}
+
+nonisolated private func gcloudCliAccessToken() -> GoogleAccessToken? {
+    let candidates = ["/opt/homebrew/bin/gcloud", "/usr/local/bin/gcloud", "/usr/bin/gcloud"]
+    guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }),
+          let data = commandOutput(executable, arguments: ["auth", "print-access-token"]),
+          let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !token.isEmpty else { return nil }
+    let project = gcloudDefaultProject()
+    return GoogleAccessToken(accessToken: token, quotaProjectId: project, projectId: project)
+}
+
 nonisolated private func googleAccessToken(serviceAccountPath: String?, useAdc: Bool?) async throws -> GoogleAccessToken {
     let env = ProcessInfo.processInfo.environment
     let credURL: URL
@@ -300,10 +359,11 @@ nonisolated private func googleAccessToken(serviceAccountPath: String?, useAdc: 
             throw ProviderError.http(0, "GOOGLE_APPLICATION_CREDENTIALS not found: \(credURL.path)")
         }
     } else {
-        let gcloudDir = (env["CLOUDSDK_CONFIG"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
-            ?? homeDir(".config", "gcloud")
-        credURL = gcloudDir.appendingPathComponent("application_default_credentials.json")
-        guard FileManager.default.fileExists(atPath: credURL.path) else {
+        credURL = gcloudConfigDir().appendingPathComponent("application_default_credentials.json")
+        if !FileManager.default.fileExists(atPath: credURL.path) {
+            if let cliToken = gcloudCliAccessToken() {
+                return cliToken
+            }
             let hint = useAdc == true
                 ? "Google ADC not found — run: gcloud auth application-default login"
                 : "no Google Cloud credentials found — run `gcloud auth application-default login` or set a service account path"
@@ -592,8 +652,50 @@ final class SageStore {
 
     var cycle: Cycle { CycleMath.current(resetDay: config.cycleResetDay) }
 
+    var effectiveProviders: [String: ProviderKeys] {
+        let env = ProcessInfo.processInfo.environment
+        var merged = config.providers
+
+        let mergeKey: (String, ProviderKeys) -> Void = { name, fallback in
+            let existing = merged[name]
+            merged[name] = ProviderKeys(
+                apiKey: existing?.apiKey ?? fallback.apiKey,
+                adminKey: existing?.adminKey ?? fallback.adminKey,
+                projectId: existing?.projectId ?? fallback.projectId,
+                billingTable: existing?.billingTable ?? fallback.billingTable,
+                serviceAccountPath: existing?.serviceAccountPath ?? fallback.serviceAccountPath,
+                useAdc: existing?.useAdc ?? fallback.useAdc)
+        }
+
+        if env["OPENAI_API_KEY"]?.isEmpty == false || env["OPENAI_ADMIN_KEY"]?.isEmpty == false {
+            mergeKey("openai", ProviderKeys(apiKey: env["OPENAI_API_KEY"], adminKey: env["OPENAI_ADMIN_KEY"]))
+        }
+        if env["ANTHROPIC_API_KEY"]?.isEmpty == false || env["ANTHROPIC_ADMIN_KEY"]?.isEmpty == false {
+            mergeKey("anthropic", ProviderKeys(apiKey: env["ANTHROPIC_API_KEY"], adminKey: env["ANTHROPIC_ADMIN_KEY"]))
+        }
+        let envGeminiKey = (env["GEMINI_API_KEY"]?.isEmpty == false ? env["GEMINI_API_KEY"] : nil)
+            ?? (env["GOOGLE_API_KEY"]?.isEmpty == false ? env["GOOGLE_API_KEY"] : nil)
+        let gcpCreds = hasGcloudCredentials()
+        let gcpProject = gcpCreds ? gcloudDefaultProject() : nil
+        let gcpTable = gcpCreds ? (env["SAGE_GEMINI_BILLING_TABLE"]?.isEmpty == false ? env["SAGE_GEMINI_BILLING_TABLE"] : nil) : nil
+        if envGeminiKey != nil || gcpProject != nil || gcpTable != nil {
+            mergeKey("gemini", ProviderKeys(
+                apiKey: envGeminiKey,
+                projectId: gcpProject,
+                billingTable: gcpTable,
+                useAdc: (gcpProject != nil || gcpTable != nil) ? true : nil))
+        }
+        let envKimiKey = (env["MOONSHOT_API_KEY"]?.isEmpty == false ? env["MOONSHOT_API_KEY"] : nil)
+            ?? (env["KIMI_API_KEY"]?.isEmpty == false ? env["KIMI_API_KEY"] : nil)
+        if envKimiKey != nil {
+            mergeKey("kimi", ProviderKeys(apiKey: envKimiKey))
+        }
+        return merged
+    }
+
     var configuredProviders: [String] {
-        Self.providerOrder.filter { config.providers[$0] != nil }
+        let providers = effectiveProviders
+        return Self.providerOrder.filter { providers[$0] != nil }
     }
 
     func load() {
@@ -635,8 +737,9 @@ final class SageStore {
         let iso = ISO8601DateFormatter().string(from: Date())
 
         var newStatuses = statuses
+        let providers = effectiveProviders
         for name in configuredProviders {
-            guard let keys = config.providers[name] else { continue }
+            guard let keys = providers[name] else { continue }
             do {
                 var status: ProviderStatus
                 switch name {

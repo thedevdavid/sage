@@ -1,8 +1,12 @@
+import { execFile } from 'node:child_process';
 import { createSign } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileP = promisify(execFile);
 
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const DEFAULT_SCOPES = [
@@ -19,11 +23,64 @@ export function expandHome(filePath, home = homedir()) {
   return filePath;
 }
 
-export function defaultAdcPath(home = homedir(), env = process.env) {
-  const gcloudDir = env.CLOUDSDK_CONFIG
+export function gcloudConfigDir(home = homedir(), env = process.env) {
+  return env.CLOUDSDK_CONFIG
     ? expandHome(env.CLOUDSDK_CONFIG, home)
     : join(home, '.config', 'gcloud');
-  return join(gcloudDir, 'application_default_credentials.json');
+}
+
+export function defaultAdcPath(home = homedir(), env = process.env) {
+  return join(gcloudConfigDir(home, env), 'application_default_credentials.json');
+}
+
+export function readGcloudDefaultProject(home = homedir(), env = process.env) {
+  if (env.GOOGLE_CLOUD_PROJECT) return env.GOOGLE_CLOUD_PROJECT.trim();
+  if (env.GCLOUD_PROJECT) return env.GCLOUD_PROJECT.trim();
+  if (env.CLOUDSDK_CORE_PROJECT) return env.CLOUDSDK_CORE_PROJECT.trim();
+  const dir = gcloudConfigDir(home, env);
+  try {
+    const activePath = join(dir, 'active_config');
+    const active = existsSync(activePath) ? readFileSync(activePath, 'utf8').trim() || 'default' : 'default';
+    const configPath = join(dir, 'configurations', `config_${active}`);
+    if (!existsSync(configPath)) return null;
+    const raw = readFileSync(configPath, 'utf8');
+    let inCore = false;
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        inCore = trimmed.toLowerCase() === '[core]';
+        continue;
+      }
+      if (!inCore) continue;
+      const match = trimmed.match(/^project\s*=\s*(.+)$/);
+      if (match) return match[1].trim() || null;
+    }
+  } catch {
+    // unreadable gcloud config
+  }
+  return null;
+}
+
+export function hasGcloudCliCredentials(home = homedir(), env = process.env) {
+  return existsSync(join(gcloudConfigDir(home, env), 'credentials.db'));
+}
+
+async function fetchGcloudCliToken(home = homedir(), env = process.env, execFileImpl = execFileP) {
+  const { stdout } = await execFileImpl('gcloud', ['auth', 'print-access-token'], {
+    timeout: 5000,
+    env,
+  });
+  const accessToken = stdout.trim();
+  if (!accessToken) {
+    throw new Error('gcloud auth print-access-token returned an empty token');
+  }
+  const projectId = readGcloudDefaultProject(home, env);
+  return {
+    accessToken,
+    quotaProjectId: projectId,
+    projectId,
+    credentialType: 'gcloud_cli',
+  };
 }
 
 export function resolveCredentialPath({ serviceAccountPath, useAdc } = {}, env = process.env, home = homedir()) {
@@ -123,11 +180,27 @@ export async function getGoogleAccessToken({
   useAdc,
   scopes = DEFAULT_SCOPES,
   fetchImpl = fetch,
+  execFileImpl = execFileP,
   env = process.env,
   home = homedir(),
   nowSec = Math.floor(Date.now() / 1000),
 } = {}) {
-  const { path } = resolveCredentialPath({ serviceAccountPath, useAdc }, env, home);
+  let resolved;
+  try {
+    resolved = resolveCredentialPath({ serviceAccountPath, useAdc }, env, home);
+  } catch (err) {
+    // If no explicit service account or ADC file exists, fall back to an active
+    // `gcloud auth login` session when credentials.db is present.
+    if (!serviceAccountPath && !env.GOOGLE_APPLICATION_CREDENTIALS && hasGcloudCliCredentials(home, env)) {
+      try {
+        return await fetchGcloudCliToken(home, env, execFileImpl);
+      } catch {
+        // fall through to original ADC guidance
+      }
+    }
+    throw err;
+  }
+  const { path } = resolved;
   const raw = await readFile(path, 'utf8');
   const creds = parseCredentialJson(raw);
   const body = buildTokenExchangeBody(creds, scopes, nowSec);

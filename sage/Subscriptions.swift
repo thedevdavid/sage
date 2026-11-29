@@ -715,30 +715,40 @@ private struct GeminiCliCredentials {
     let expiresAtMs: Double?
 }
 
-nonisolated private func geminiCliDir() -> URL {
+nonisolated private func geminiCliDirs() -> [URL] {
     if let custom = ProcessInfo.processInfo.environment["GEMINI_CLI_HOME"], !custom.isEmpty {
-        return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+        return [URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)]
     }
-    return homeDir(".gemini")
+    return [homeDir(".gemini"), homeDir(".config", "gemini")]
 }
 
 nonisolated private func geminiCliCredentials() -> GeminiCliCredentials? {
     if let envToken = ProcessInfo.processInfo.environment["GEMINI_CLI_OAUTH_TOKEN"], !envToken.isEmpty {
         return GeminiCliCredentials(accessToken: envToken, expiresAtMs: nil)
     }
-    guard let json = readJSONFile(geminiCliDir().appendingPathComponent("oauth_creds.json")),
-          let token = json["access_token"] as? String, !token.isEmpty else { return nil }
-    let rawExp = number(json["expiry_date"] ?? json["expires_at"])
-    let expiresAtMs = rawExp.map { $0 < 1_000_000_000_000 ? $0 * 1000 : $0 }
-    return GeminiCliCredentials(accessToken: token, expiresAtMs: expiresAtMs)
+    for dir in geminiCliDirs() {
+        if let json = readJSONFile(dir.appendingPathComponent("oauth_creds.json")),
+           let token = json["access_token"] as? String, !token.isEmpty {
+            let rawExp = number(json["expiry_date"] ?? json["expires_at"])
+            let expiresAtMs = rawExp.map { $0 < 1_000_000_000_000 ? $0 * 1000 : $0 }
+            return GeminiCliCredentials(accessToken: token, expiresAtMs: expiresAtMs)
+        }
+    }
+    return nil
 }
 
 nonisolated private func geminiCliConfiguredProject() -> String? {
     if let envProject = ProcessInfo.processInfo.environment["GOOGLE_CLOUD_PROJECT"], !envProject.isEmpty {
         return envProject
     }
-    guard let settings = readJSONFile(geminiCliDir().appendingPathComponent("settings.json")) else { return nil }
-    return (settings["googleCloudProject"] as? String) ?? (settings["project"] as? String)
+    for dir in geminiCliDirs() {
+        if let settings = readJSONFile(dir.appendingPathComponent("settings.json")),
+           let project = (settings["googleCloudProject"] as? String) ?? (settings["project"] as? String),
+           !project.isEmpty {
+            return project
+        }
+    }
+    return nil
 }
 
 nonisolated func geminiCliAvailable() -> Bool {

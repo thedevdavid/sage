@@ -66,10 +66,14 @@ Communicate these limits honestly instead of guessing:
 - **OpenAI & Anthropic**: regular API keys report validity only; an admin key
   unlocks per-cycle spend.
 - **Google Gemini**: an AI Studio API key reports validity only; a GCP
-  `--project` with ADC (`gcloud auth application-default login`) or
-  `--service-account PATH` unlocks Cloud Monitoring cycle request counts and
-  RPM/TPM/RPD quotas; `--billing-table project.dataset.table` unlocks
-  authoritative Cloud Billing BigQuery cycle spend.
+  `--project` with ADC (`gcloud auth application-default login`), an active
+  `gcloud auth login` session, or `--service-account PATH` unlocks Cloud
+  Monitoring cycle request counts and RPM/TPM/RPD quotas;
+  `--billing-table project.dataset.table` unlocks authoritative Cloud Billing
+  BigQuery cycle spend. `sage` also auto-discovers standard API env vars
+  (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`,
+  `MOONSHOT_API_KEY`, `GOOGLE_CLOUD_PROJECT`) and active `gcloud` default
+  projects read-only when present.
 - **Kimi (Moonshot)**: reports account balance (no per-cycle spend API exists).
 - **Billing cycle**: anchored to a user-chosen monthly reset day via
   `sage cycle --set-reset-day N` (default `1`); no provider exposes your real

@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 
 import { loadConfig, saveConfig, loadCache, saveCache } from '../src/config.js';
 import { currentCycle } from '../src/cycle.js';
-import { PROVIDERS, PROVIDER_NAMES, isProvider } from '../src/providers/index.js';
+import { PROVIDERS, PROVIDER_NAMES, discoverProviders, isProvider } from '../src/providers/index.js';
 import { validateBillingTable } from '../src/providers/gemini.js';
 import { expandHome } from '../src/google-auth.js';
 import { SUBSCRIPTIONS, SUBSCRIPTION_NAMES, sortWindows } from '../src/subscriptions/index.js';
@@ -69,12 +69,13 @@ function parseFlags(args) {
 // --- API-key providers ---
 
 async function collectApiStatus(config, cycle, cache) {
-  const names = PROVIDER_NAMES.filter((n) => config.providers[n]);
+  const effective = discoverProviders(config.providers);
+  const names = PROVIDER_NAMES.filter((n) => effective[n]);
   const results = {};
   await Promise.all(
     names.map(async (name) => {
       try {
-        const status = await PROVIDERS[name].fetchStatus(config.providers[name], cycle);
+        const status = await PROVIDERS[name].fetchStatus(effective[name], cycle);
         status.fetchedAt = new Date().toISOString();
         cache.api[name] = status;
         results[name] = status;
@@ -455,10 +456,10 @@ const COMMANDS = {
 
   async skill({ positional, flags }) {
     if (positional[0] !== 'install') fail('usage: sage skill install [--project]');
-    // The npm package bundles the skill at cli/skill/; a repo checkout keeps
-    // the canonical copy at skills/ (where skills.sh discovery finds it).
+    // Check npm bundle (cli/skill/), Homebrew Formula (libexec/skills/), and repo checkout (../skills/).
     const candidates = [
       join(ROOT, 'skill', 'sage', 'SKILL.md'),
+      join(ROOT, 'skills', 'sage', 'SKILL.md'),
       join(ROOT, '..', 'skills', 'sage', 'SKILL.md'),
     ];
     const source = candidates.find((p) => existsSync(p));

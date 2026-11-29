@@ -25,36 +25,45 @@ function normalizeExpiryMs(raw) {
   return value < 1e12 ? value * 1000 : value;
 }
 
-// Gemini CLI stores OAuth credentials in ~/.gemini/oauth_creds.json.
+function geminiCliDirs({ env = process.env, home = homedir() } = {}) {
+  if (env.GEMINI_CLI_HOME) return [env.GEMINI_CLI_HOME];
+  return [join(home, '.gemini'), join(home, '.config', 'gemini')];
+}
+
+// Gemini CLI stores OAuth credentials in ~/.gemini/oauth_creds.json (or ~/.config/gemini/).
 // Read-only: we never mutate Gemini CLI's refresh tokens.
 export async function readGeminiCliCredentials({ env = process.env, home = homedir() } = {}) {
   if (env.GEMINI_CLI_OAUTH_TOKEN) {
     return { accessToken: env.GEMINI_CLI_OAUTH_TOKEN, expiresAt: null };
   }
-  const dir = env.GEMINI_CLI_HOME ?? join(home, '.gemini');
-  try {
-    const raw = JSON.parse(await readFile(join(dir, 'oauth_creds.json'), 'utf8'));
-    if (raw?.access_token) {
-      return {
-        accessToken: raw.access_token,
-        expiresAt: normalizeExpiryMs(raw.expiry_date ?? raw.expires_at),
-      };
+  for (const dir of geminiCliDirs({ env, home })) {
+    try {
+      const raw = JSON.parse(await readFile(join(dir, 'oauth_creds.json'), 'utf8'));
+      if (raw?.access_token) {
+        return {
+          accessToken: raw.access_token,
+          expiresAt: normalizeExpiryMs(raw.expiry_date ?? raw.expires_at),
+        };
+      }
+    } catch {
+      // not present in this dir
     }
-  } catch {
-    // not installed / not signed in
   }
   return null;
 }
 
 async function readConfiguredProject({ env = process.env, home = homedir() } = {}) {
   if (env.GOOGLE_CLOUD_PROJECT) return env.GOOGLE_CLOUD_PROJECT;
-  const dir = env.GEMINI_CLI_HOME ?? join(home, '.gemini');
-  try {
-    const settings = JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8'));
-    return settings?.googleCloudProject ?? settings?.project ?? null;
-  } catch {
-    return null;
+  for (const dir of geminiCliDirs({ env, home })) {
+    try {
+      const settings = JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8'));
+      const project = settings?.googleCloudProject ?? settings?.project ?? null;
+      if (project) return project;
+    } catch {
+      // ignore missing settings
+    }
   }
+  return null;
 }
 
 export function formatGeminiPlan(loadData) {

@@ -82,9 +82,17 @@ sage never invents numbers — provider APIs differ a lot:
   (`sk-ant-admin…`) for per-cycle spend (`/v1/organizations/cost_report`).
 - **Google Gemini**: AI Studio key → validity only (`generativelanguage.googleapis.com/v1/models`
   via `x-goog-api-key`). Add a GCP `--project` with `--adc` (gcloud Application
-  Default Credentials) or `--service-account PATH` for Cloud Monitoring
-  request counts and RPM/TPM/RPD quotas, and add `--billing-table project.dataset.table`
-  for authoritative Cloud Billing BigQuery cycle spend.
+  Default Credentials or active `gcloud auth login` session) or
+  `--service-account PATH` for Cloud Monitoring request counts and RPM/TPM/RPD
+  quotas, and add `--billing-table project.dataset.table` for authoritative
+  Cloud Billing BigQuery cycle spend.
+
+API providers are also auto-discovered read-only from standard environment
+variables (`OPENAI_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_API_KEY`,
+`ANTHROPIC_ADMIN_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`,
+`GOOGLE_CLOUD_PROJECT`, `SAGE_GEMINI_BILLING_TABLE`, `MOONSHOT_API_KEY` /
+`KIMI_API_KEY`) and any active `gcloud` CLI default project; explicit entries in
+`~/.sage/config.json` take precedence.
 
 No provider exposes your actual billing cycle via API, so sage anchors the
 cycle to a monthly reset day you choose:

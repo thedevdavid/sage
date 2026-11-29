@@ -10,8 +10,10 @@ import {
   createServiceAccountJwt,
   getGoogleAccessToken,
   parseCredentialJson,
+  readGcloudDefaultProject,
   resolveCredentialPath,
 } from '../src/google-auth.js';
+import { discoverProviders } from '../src/providers/index.js';
 import {
   buildBigQuerySpendRequest,
   fetchStatus as fetchGeminiStatus,
@@ -152,6 +154,76 @@ describe('google-auth', () => {
       expect(() => parseCredentialJson({ type: 'external_account' })).toThrow(
         'unsupported Google credential type',
       );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('falls back to active gcloud CLI session when ADC file is absent', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sage-gcloud-cli-'));
+    const gcloudDir = join(dir, '.config', 'gcloud');
+    await mkdir(join(gcloudDir, 'configurations'), { recursive: true });
+    await writeFile(join(gcloudDir, 'credentials.db'), 'sqlite-stub');
+    await writeFile(join(gcloudDir, 'active_config'), 'default\n');
+    await writeFile(
+      join(gcloudDir, 'configurations', 'config_default'),
+      '[core]\naccount = dev@example.com\nproject = active-gcp-proj\n',
+    );
+
+    try {
+      expect(readGcloudDefaultProject(dir, {})).toBe('active-gcp-proj');
+      const token = await getGoogleAccessToken({
+        home: dir,
+        env: {},
+        execFileImpl: async (cmd, args) => {
+          expect(cmd).toBe('gcloud');
+          expect(args).toEqual(['auth', 'print-access-token']);
+          return { stdout: 'gcloud-cli-token\n' };
+        },
+      });
+      expect(token).toEqual({
+        accessToken: 'gcloud-cli-token',
+        quotaProjectId: 'active-gcp-proj',
+        projectId: 'active-gcp-proj',
+        credentialType: 'gcloud_cli',
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('provider auto-discovery', () => {
+  test('auto-discovers API keys from env and active gcloud project while letting config.json override', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sage-discover-'));
+    const gcloudDir = join(dir, '.config', 'gcloud');
+    await mkdir(join(gcloudDir, 'configurations'), { recursive: true });
+    await writeFile(join(gcloudDir, 'credentials.db'), 'sqlite-stub');
+    await writeFile(
+      join(gcloudDir, 'configurations', 'config_default'),
+      '[core]\nproject = gcloud-proj\n',
+    );
+
+    try {
+      const discovered = discoverProviders(
+        { openai: { apiKey: 'explicit-openai-key' } },
+        {
+          home: dir,
+          env: {
+            OPENAI_API_KEY: 'env-openai-key',
+            OPENAI_ADMIN_KEY: 'env-openai-admin',
+            ANTHROPIC_API_KEY: 'env-anthropic-key',
+            GEMINI_API_KEY: 'env-gemini-key',
+            MOONSHOT_API_KEY: 'env-kimi-key',
+          },
+        },
+      );
+      expect(discovered).toEqual({
+        openai: { apiKey: 'explicit-openai-key', adminKey: 'env-openai-admin' },
+        anthropic: { apiKey: 'env-anthropic-key' },
+        gemini: { apiKey: 'env-gemini-key', projectId: 'gcloud-proj', useAdc: true },
+        kimi: { apiKey: 'env-kimi-key' },
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
