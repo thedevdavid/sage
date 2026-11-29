@@ -10,6 +10,7 @@ import { PROVIDERS, PROVIDER_NAMES, discoverProviders, isProvider } from '../src
 import { validateBillingTable } from '../src/providers/gemini.js';
 import { expandHome } from '../src/google-auth.js';
 import { SUBSCRIPTIONS, SUBSCRIPTION_NAMES, sortWindows } from '../src/subscriptions/index.js';
+import { installAntigravityHook, recordAntigravitySnapshot } from '../src/subscriptions/antigravity.js';
 import { promptSecret, promptText } from '../src/prompt.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,15 +30,18 @@ Commands:
   usage [name] [--json]         Detailed usage for one source or all of them
                                 (names: ${PROVIDER_NAMES.join(', ')}, ${SUBSCRIPTION_NAMES.join(', ')})
   cycle [--set-reset-day N]     Show billing cycle, or set the monthly reset day
+  hook install antigravity      Wire Antigravity CLI's statusLine hook to sage
+      [--force]                   (replaces an existing statusLine command)
+  hook antigravity              Read Antigravity statusLine JSON from stdin (hook target)
   skill install [--project]     Install the sage agent skill (~/.agents/skills,
                                 or ./.agents/skills with --project)
   help                          Show this help
   version                       Show version
 
 API keys live in ~/.sage/config.json (chmod 600).
-Subscriptions (Claude Max, ChatGPT/Codex, Gemini CLI, Kimi Code, Cursor) are
-auto-detected from the desktop apps and CLIs installed on this machine — nothing
-to configure. No account, no telemetry, no cloud.
+Subscriptions (Claude Max, ChatGPT/Codex, Antigravity, Gemini CLI, Kimi Code,
+Cursor) are auto-detected from the desktop apps and CLIs installed on this
+machine. No account, no telemetry, no cloud.
 `;
 
 function fail(message) {
@@ -144,7 +148,7 @@ async function collectStatus() {
 
 const TTY = process.stdout.isTTY;
 const ANSI = { reset: '\x1b[0m', bold: '\x1b[1m', dim: '\x1b[2m', green: '\x1b[32m', yellow: '\x1b[33m', red: '\x1b[31m' };
-const BRAND = { claude: 208, codex: 35, 'gemini-cli': 39, 'kimi-code': 63, cursor: 250 };
+const BRAND = { claude: 208, codex: 35, antigravity: 45, 'gemini-cli': 39, 'kimi-code': 63, cursor: 250 };
 const paint = (color, text) => (TTY ? ANSI[color] + text + ANSI.reset : text);
 const paint256 = (n, text) => (TTY ? `\x1b[38;5;${n}m${text}\x1b[0m` : text);
 const bold = (text) => paint('bold', text);
@@ -452,6 +456,31 @@ const COMMANDS = {
     console.log(`cycle start: ${cycle.start.slice(0, 10)}`);
     console.log(`cycle end:   ${cycle.end.slice(0, 10)}`);
     console.log(`today:       day ${cycle.dayOfCycle} of ${cycle.daysInCycle} (${cycle.daysLeft} days left)`);
+  },
+
+  async hook({ positional, flags }) {
+    const [action, target] = positional;
+    if (action === 'install') {
+      if (target !== 'antigravity') fail('usage: sage hook install antigravity [--force]');
+      const { path } = installAntigravityHook({ force: Boolean(flags.force) });
+      console.log(`Antigravity statusLine hook installed in ${path}`);
+      console.log('Quota and plan tier will update in ~/.sage/antigravity.json whenever `agy` runs.');
+      return;
+    }
+    if (action === 'antigravity') {
+      if (process.stdin.isTTY) return;
+      const chunks = [];
+      for await (const chunk of process.stdin) chunks.push(chunk);
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) return;
+      try {
+        recordAntigravitySnapshot(JSON.parse(raw));
+      } catch {
+        // Never fail or print output from a statusLine hook so agy keeps running cleanly.
+      }
+      return;
+    }
+    fail('usage: sage hook <install antigravity | antigravity>');
   },
 
   async skill({ positional, flags }) {

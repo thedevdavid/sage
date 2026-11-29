@@ -866,6 +866,100 @@ nonisolated func fetchGeminiCliSubscription() async throws -> ProviderStatus {
                           windows: windows, credits: nil)
 }
 
+// MARK: - Antigravity CLI (statusLine hook snapshot)
+
+nonisolated private func antigravitySnapshotURL() -> URL {
+    if let custom = ProcessInfo.processInfo.environment["SAGE_ANTIGRAVITY_SNAPSHOT"], !custom.isEmpty {
+        return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+    }
+    return homeDir(".sage", "antigravity.json")
+}
+
+nonisolated func antigravityAvailable() -> Bool {
+    FileManager.default.fileExists(atPath: antigravitySnapshotURL().path)
+}
+
+nonisolated private func formatAntigravityBucketLabel(_ bucketId: String) -> String {
+    let tokens = bucketId
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .split(whereSeparator: { $0 == "-" || $0 == "_" })
+        .map(String.init)
+        .filter { !$0.isEmpty }
+    guard !tokens.isEmpty else { return "Quota" }
+    let upper = Set(["gpt", "ai", "3p", "oss"])
+    var out: [String] = []
+    var i = 0
+    while i < tokens.count {
+        let raw = tokens[i]
+        let lower = raw.lowercased()
+        if lower == "five", i + 1 < tokens.count, tokens[i + 1].lowercased() == "hour" {
+            out.append("(5h)")
+            i += 2
+            continue
+        }
+        if lower.range(of: #"^\d+[hm]$"#, options: .regularExpression) != nil {
+            out.append("(\(lower))")
+        } else if upper.contains(lower) {
+            out.append(lower.uppercased())
+        } else {
+            out.append(raw.prefix(1).uppercased() + raw.dropFirst())
+        }
+        i += 1
+    }
+    return out.joined(separator: " ")
+}
+
+nonisolated func fetchAntigravitySubscription() async throws -> ProviderStatus {
+    let url = antigravitySnapshotURL()
+    guard let snapshot = readJSONFile(url) else {
+        throw ProviderError.http(0, "no Antigravity quota snapshot yet — run `sage hook install antigravity` and open `agy` once")
+    }
+    let updatedAt = snapshot["updatedAt"] as? String
+    let iso = ISO8601DateFormatter()
+    let isoFrac = ISO8601DateFormatter()
+    isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let updatedDate = updatedAt.flatMap { isoFrac.date(from: $0) ?? iso.date(from: $0) }
+
+    var windows: [UsageWindow] = []
+    let quota = snapshot["quota"] as? [String: Any] ?? [:]
+    for bucketId in quota.keys.sorted() {
+        guard let entry = quota[bucketId] as? [String: Any] else { continue }
+        if (entry["disabled"] as? Bool) == true { continue }
+
+        var resetsAt = (entry["reset_time"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if resetsAt == nil, let secs = number(entry["reset_in_seconds"]), secs > 0, let updatedDate {
+            resetsAt = iso.string(from: updatedDate.addingTimeInterval(secs))
+        }
+        let label = formatAntigravityBucketLabel(bucketId)
+        if let frac = number(entry["remaining_fraction"]) {
+            let clamped = min(1.0, max(0.0, frac))
+            let usedPercent = ((1.0 - clamped) * 1000.0).rounded() / 10.0
+            windows.append(UsageWindow(label: label, usedPercent: usedPercent, resetsAt: resetsAt))
+        } else if let amount = number(entry["remaining_amount"]) {
+            windows.append(UsageWindow(
+                label: label,
+                usedPercent: 0,
+                resetsAt: resetsAt,
+                category: "rate",
+                limit: nil,
+                remaining: amount,
+                unit: "remaining"))
+        }
+    }
+
+    return ProviderStatus(
+        ok: true,
+        usageAvailable: true,
+        usage: nil,
+        note: updatedAt.map { "from agy statusLine (\($0))" },
+        error: nil,
+        fetchedAt: nil,
+        kind: "subscription",
+        plan: snapshot["planTier"] as? String,
+        windows: windows,
+        credits: nil)
+}
+
 // MARK: - Window ordering (main quota first: weekly/monthly → session/rate-limit → other)
 
 nonisolated func windowRank(_ label: String) -> Int {

@@ -1,5 +1,6 @@
 import * as claude from './claude.js';
 import * as codex from './codex.js';
+import * as antigravity from './antigravity.js';
 import * as gemini from './gemini.js';
 import * as kimi from './kimi.js';
 import * as cursor from './cursor.js';
@@ -10,6 +11,7 @@ import * as cursor from './cursor.js';
 export const SUBSCRIPTIONS = {
   claude: { fetchStatus: claude.fetchStatus, available: claude.available, minIntervalMs: 5 * 60_000 },
   codex: { fetchStatus: codex.fetchStatus, available: codex.available, minIntervalMs: 60_000 },
+  antigravity: { fetchStatus: antigravity.fetchStatus, available: antigravity.available, minIntervalMs: 0 },
   'gemini-cli': { fetchStatus: gemini.fetchStatus, available: gemini.available, minIntervalMs: 5 * 60_000 },
   'kimi-code': { fetchStatus: kimi.fetchStatus, available: kimi.available, minIntervalMs: 60_000 },
   cursor: { fetchStatus: cursor.fetchStatus, available: cursor.available, minIntervalMs: 60_000 },

@@ -3,11 +3,11 @@
 Know your LLM usage at a glance. Nothing else.
 
 sage is a tiny, open-source, **local-only** toolkit that shows what you have
-left: **subscription** usage for Claude Max, ChatGPT (Codex), Gemini CLI,
-Kimi Code, and Cursor — plus billing-cycle spend, quotas, and balance for
-**OpenAI**, **Anthropic**, **Google Gemini**, and **Kimi (Moonshot)** APIs. No
-signup, no server, no database, no telemetry — everything lives in `~/.sage/`
-on your machine.
+left: **subscription** usage for Claude Max, ChatGPT (Codex), Antigravity,
+Gemini CLI, Kimi Code, and Cursor — plus billing-cycle spend, quotas, and
+balance for **OpenAI**, **Anthropic**, **Google Gemini**, and **Kimi (Moonshot)**
+APIs. No signup, no server, no database, no telemetry — everything lives in
+`~/.sage/` on your machine.
 
 Four pieces, one shared local store (the website is just this product's page):
 
@@ -71,6 +71,17 @@ You get plan name, usage windows (session/weekly/monthly/model), and reset times
 An expired session shows the provider's own recovery step instead of stale
 numbers.
 
+For **Antigravity CLI (`agy`)**, wire its documented `statusLine` hook once
+(`stack_with_default: true` keeps your built-in status line untouched):
+
+```bash
+sage hook install antigravity
+```
+
+Whenever `agy` runs, `sage hook antigravity` stores only your `plan_tier` and
+`quota` buckets into `~/.sage/antigravity.json` (`chmod 600`) for both the CLI
+and menu bar app.
+
 ## What each API provider can report
 
 sage never invents numbers — provider APIs differ a lot:
@@ -112,6 +123,7 @@ sage add <provider>                add an API provider (openai, anthropic, gemin
 sage remove <provider>             remove an API-key provider
 sage usage [name] [--json]         detailed usage for one source or all of them
 sage cycle [--set-reset-day N]     show billing cycle, or set the monthly reset day
+sage hook install antigravity      wire Antigravity CLI's statusLine hook to sage
 sage skill install [--project]     install the agent skill
 sage help                          show help
 sage version                       show version

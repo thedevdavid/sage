@@ -70,6 +70,7 @@ struct ContentView: View {
         switch name {
         case "claude": return .orange
         case "codex": return .green
+        case "antigravity": return .cyan
         case "gemini-cli": return .blue
         case "kimi-code": return .indigo
         case "cursor": return .primary

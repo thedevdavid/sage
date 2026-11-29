@@ -643,10 +643,10 @@ final class SageStore {
     static let providerOrder = ["openai", "anthropic", "gemini", "kimi"]
     static let providerLabels = ["openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Gemini", "kimi": "Kimi"]
 
-    static let subscriptionOrder = ["claude", "codex", "gemini-cli", "kimi-code", "cursor"]
-    static let subscriptionLabels = ["claude": "Claude", "codex": "Codex (ChatGPT)", "gemini-cli": "Gemini CLI", "kimi-code": "Kimi Code", "cursor": "Cursor"]
+    static let subscriptionOrder = ["claude", "codex", "antigravity", "gemini-cli", "kimi-code", "cursor"]
+    static let subscriptionLabels = ["claude": "Claude", "codex": "Codex (ChatGPT)", "antigravity": "Antigravity", "gemini-cli": "Gemini CLI", "kimi-code": "Kimi Code", "cursor": "Cursor"]
     // Anthropic and Gemini internal quota endpoints rate-limit; serve fresh cache instead.
-    static let subscriptionMinInterval: [String: TimeInterval] = ["claude": 300, "codex": 60, "gemini-cli": 300, "kimi-code": 60, "cursor": 60]
+    static let subscriptionMinInterval: [String: TimeInterval] = ["claude": 300, "codex": 60, "antigravity": 0, "gemini-cli": 300, "kimi-code": 60, "cursor": 60]
 
     private(set) var detectedSubscriptions: [String] = []
 
@@ -707,6 +707,7 @@ final class SageStore {
             switch name {
             case "claude": return claudeAvailable()
             case "codex": return codexAvailable()
+            case "antigravity": return antigravityAvailable()
             case "gemini-cli": return geminiCliAvailable()
             case "cursor": return cursorAvailable()
             default: return kimiCodeAvailable()
@@ -772,6 +773,7 @@ final class SageStore {
                 switch name {
                 case "claude": status = try await fetchClaudeSubscription()
                 case "codex": status = try await fetchCodexSubscription()
+                case "antigravity": status = try await fetchAntigravitySubscription()
                 case "gemini-cli": status = try await fetchGeminiCliSubscription()
                 case "cursor": status = try await fetchCursorSubscription()
                 default: status = try await fetchKimiCodeSubscription()

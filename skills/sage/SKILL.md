@@ -1,6 +1,6 @@
 ---
 name: sage
-description: Check LLM API usage, spend, quotas, balances, billing cycles, and subscription limits via the sage CLI for OpenAI, Anthropic (Claude), Google Gemini, Kimi (Moonshot), and Cursor. Use when the user asks about API spend, RPM/TPM/RPD quotas, remaining balance, billing-cycle status, or Claude Max, Codex, Gemini CLI (Google AI Pro/Ultra), Kimi Code, or Cursor subscription windows.
+description: Check LLM API usage, spend, quotas, balances, billing cycles, and subscription limits via the sage CLI for OpenAI, Anthropic (Claude), Google Gemini, Antigravity, Kimi (Moonshot), and Cursor. Use when the user asks about API spend, RPM/TPM/RPD quotas, remaining balance, billing-cycle status, or Claude Max, Codex, Antigravity, Gemini CLI (Google AI Pro/Ultra), Kimi Code, or Cursor subscription windows.
 ---
 
 # sage — LLM usage, quota & billing-cycle checks
@@ -25,7 +25,7 @@ Query usage through the CLI and keep `~/.sage/config.json` unread (it stores API
 ```bash
 sage status --json      # { cycle, api, subscriptions } — machine-readable
 sage usage gemini       # one API provider (openai, anthropic, gemini, kimi)
-sage usage gemini-cli   # one subscription (claude, codex, gemini-cli, kimi-code, cursor)
+sage usage gemini-cli   # one subscription (claude, codex, antigravity, gemini-cli, kimi-code, cursor)
 sage cycle              # cycle boundaries and days remaining
 ```
 
@@ -75,6 +75,8 @@ Communicate these limits honestly instead of guessing:
   `MOONSHOT_API_KEY`, `GOOGLE_CLOUD_PROJECT`) and active `gcloud` default
   projects read-only when present.
 - **Kimi (Moonshot)**: reports account balance (no per-cycle spend API exists).
+- **Antigravity (`agy`)**: reads `~/.sage/antigravity.json`, passively updated
+  by Antigravity CLI's documented `statusLine` hook (`sage hook install antigravity`).
 - **Billing cycle**: anchored to a user-chosen monthly reset day via
   `sage cycle --set-reset-day N` (default `1`); no provider exposes your real
   billing cycle over API.
