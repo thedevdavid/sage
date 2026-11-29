@@ -7,8 +7,10 @@ import { homedir } from 'node:os';
 import { loadConfig, saveConfig, loadCache, saveCache } from '../src/config.js';
 import { currentCycle } from '../src/cycle.js';
 import { PROVIDERS, PROVIDER_NAMES, isProvider } from '../src/providers/index.js';
+import { validateBillingTable } from '../src/providers/gemini.js';
+import { expandHome } from '../src/google-auth.js';
 import { SUBSCRIPTIONS, SUBSCRIPTION_NAMES, sortWindows } from '../src/subscriptions/index.js';
-import { promptSecret } from '../src/prompt.js';
+import { promptSecret, promptText } from '../src/prompt.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
@@ -19,8 +21,10 @@ Usage: sage <command> [options]
 
 Commands:
   status [--json]               Cycle + usage for API keys and subscriptions (default)
-  add <provider>                Add an API key (openai, anthropic, kimi)
+  add <provider>                Add an API provider (${PROVIDER_NAMES.join(', ')})
       [--key K] [--admin-key K]   (prompts securely when flags are omitted)
+      [--project P] [--billing-table P.D.T] [--service-account PATH] [--adc]
+                                  (Google Cloud spend & quota options for gemini)
   remove <provider>             Remove an API-key provider
   usage [name] [--json]         Detailed usage for one source or all of them
                                 (names: ${PROVIDER_NAMES.join(', ')}, ${SUBSCRIPTION_NAMES.join(', ')})
@@ -31,9 +35,9 @@ Commands:
   version                       Show version
 
 API keys live in ~/.sage/config.json (chmod 600).
-Subscriptions (Claude Max, ChatGPT/Codex, Kimi Code) are auto-detected from
-the desktop apps and CLIs installed on this machine — nothing to configure.
-No account, no telemetry, no cloud.
+Subscriptions (Claude Max, ChatGPT/Codex, Gemini CLI, Kimi Code, Cursor) are
+auto-detected from the desktop apps and CLIs installed on this machine — nothing
+to configure. No account, no telemetry, no cloud.
 `;
 
 function fail(message) {
@@ -139,7 +143,7 @@ async function collectStatus() {
 
 const TTY = process.stdout.isTTY;
 const ANSI = { reset: '\x1b[0m', bold: '\x1b[1m', dim: '\x1b[2m', green: '\x1b[32m', yellow: '\x1b[33m', red: '\x1b[31m' };
-const BRAND = { claude: 208, codex: 35, 'kimi-code': 63, cursor: 250 };
+const BRAND = { claude: 208, codex: 35, 'gemini-cli': 39, 'kimi-code': 63, cursor: 250 };
 const paint = (color, text) => (TTY ? ANSI[color] + text + ANSI.reset : text);
 const paint256 = (n, text) => (TTY ? `\x1b[38;5;${n}m${text}\x1b[0m` : text);
 const bold = (text) => paint('bold', text);
@@ -160,8 +164,17 @@ function formatUsage(status) {
   if (status.error) return paint('red', `error: ${status.error}`);
   if (!status.ok) return 'invalid key';
   const u = status.usage;
-  if (u && u.spent != null) return `$${u.spent.toFixed(2)} spent this cycle`;
+  if (u && u.spent != null) {
+    const amount = u.currency && u.currency !== 'USD'
+      ? `${u.spent.toFixed(2)} ${u.currency}`
+      : `$${u.spent.toFixed(2)}`;
+    const reqs = u.requests != null ? ` · ${Number(u.requests).toLocaleString('en-US')} reqs` : '';
+    return `${amount} spent this cycle${reqs}`;
+  }
   if (u && u.balance != null) return `${u.balance} ${u.currency} balance`;
+  if (u && u.requests != null) {
+    return `${Number(u.requests).toLocaleString('en-US')} reqs this cycle`;
+  }
   return status.note ?? 'no usage data';
 }
 
@@ -249,14 +262,15 @@ function printSubscription(name, status, labelWidth) {
 function printStatus({ cycle, api, subscriptions, configured, detected }) {
   if (configured.length === 0 && detected.length === 0) {
     console.log('No API keys configured and no subscriptions detected.');
-    console.log('Add a key:  sage add openai   (or anthropic, kimi)');
-    console.log('Subscriptions appear automatically once Claude Desktop, Claude Code, Codex, or Kimi Code is signed in.');
+    console.log('Add a key:  sage add openai   (or anthropic, gemini, kimi)');
+    console.log('Subscriptions appear automatically once Claude Desktop, Claude Code, Codex, Gemini CLI, Kimi Code, or Cursor is signed in.');
     return;
   }
   // One global label column so bars and dates align across providers.
   const labelWidth = Math.max(
     8,
     ...detected.flatMap((name) => (subscriptions[name]?.windows ?? []).map((w) => cleanLabel(w.label).length)),
+    ...configured.flatMap((name) => (api[name]?.quotas ?? []).map((q) => cleanLabel(q.label).length)),
   );
   for (const name of detected) {
     printSubscription(name, subscriptions[name], labelWidth);
@@ -265,7 +279,11 @@ function printStatus({ cycle, api, subscriptions, configured, detected }) {
     if (detected.length > 0) console.log();
     console.log(bold('API keys'));
     for (const name of configured) {
-      console.log(`  ${name.padEnd(10)} ${formatUsage(api[name])}${staleTag(api[name])}`);
+      const status = api[name];
+      console.log(`  ${name.padEnd(10)} ${formatUsage(status)}${staleTag(status)}`);
+      if (!status?.error && status?.quotas?.length) {
+        printRateLimitRows(status.quotas.slice(0, 5), labelWidth);
+      }
     }
     console.log(dim(`  cycle: day ${cycle.dayOfCycle}/${cycle.daysInCycle} · resets ${cycle.end.slice(0, 10)} (${cycle.daysLeft}d left)`));
   }
@@ -304,18 +322,51 @@ const COMMANDS = {
     const [name] = positional;
     if (!name || !isProvider(name)) fail(`unknown provider "${name ?? ''}" — use one of: ${PROVIDER_NAMES.join(', ')}`);
 
-    const apiKey = flags.key ?? (await promptSecret(`API key for ${name}: `));
-    if (!apiKey) fail('no API key provided');
+    const providerConfig = {};
+    if (name === 'gemini') {
+      const hasFlagInput = Boolean(
+        flags.key || flags.project || flags['billing-table'] || flags['service-account'] || flags.adc,
+      );
+      const apiKey = flags.key ?? (hasFlagInput ? '' : await promptSecret('API key for gemini (optional if using GCP ADC/service account, Enter to skip): '));
+      const projectId = flags.project ?? (hasFlagInput ? '' : await promptText('GCP project ID for Cloud Monitoring/BigQuery (optional, Enter to skip): '));
+      const billingTable = flags['billing-table'] ?? (hasFlagInput ? '' : await promptText('BigQuery billing export table project.dataset.table (optional, Enter to skip): '));
+      const serviceAccountPath = flags['service-account'] ?? (hasFlagInput ? '' : await promptText('Service account JSON path (optional, Enter for ADC/skip): '));
+      const useAdc = Boolean(flags.adc);
 
-    const providerConfig = { apiKey };
-    const adminKey = flags['admin-key'] ?? (await promptSecret(`Admin key for ${name} (optional, Enter to skip): `));
-    if (adminKey) providerConfig.adminKey = adminKey;
+      if (!apiKey && !projectId && !billingTable && !serviceAccountPath && !useAdc) {
+        fail('provide at least one of --key, --project, --billing-table, --service-account, or --adc');
+      }
+      if (billingTable) {
+        try {
+          validateBillingTable(billingTable);
+        } catch (err) {
+          fail(err.message);
+        }
+        providerConfig.billingTable = String(billingTable).trim();
+      }
+      if (serviceAccountPath) {
+        const resolved = expandHome(serviceAccountPath);
+        if (!existsSync(resolved)) fail(`service account JSON file not found: ${resolved}`);
+        providerConfig.serviceAccountPath = serviceAccountPath;
+      }
+      if (apiKey) providerConfig.apiKey = apiKey;
+      if (projectId) providerConfig.projectId = String(projectId).trim();
+      if (useAdc) providerConfig.useAdc = true;
+    } else {
+      const hasFlagInput = Boolean(flags.key || flags['admin-key']);
+      const apiKey = flags.key ?? (await promptSecret(`API key for ${name}: `));
+      if (!apiKey) fail('no API key provided');
+      providerConfig.apiKey = apiKey;
+
+      const adminKey = flags['admin-key'] ?? (hasFlagInput ? '' : await promptSecret(`Admin key for ${name} (optional, Enter to skip): `));
+      if (adminKey) providerConfig.adminKey = adminKey;
+    }
 
     const config = loadConfig();
     config.providers[name] = { ...config.providers[name], ...providerConfig };
     saveConfig(config);
 
-    console.log(`validating ${name} key...`);
+    console.log(`validating ${name}...`);
     try {
       const cycle = currentCycle(config.cycleResetDay);
       const status = await PROVIDERS[name].fetchStatus(config.providers[name], cycle);
@@ -326,7 +377,7 @@ const COMMANDS = {
       console.log(`${name} added · ${formatUsage(status)}`);
     } catch (err) {
       console.log(`${name} saved, but validation failed: ${err.message}`);
-      console.log('The key is stored; `sage status` will retry.');
+      console.log('The configuration is stored; `sage status` will retry.');
     }
   },
 
@@ -367,6 +418,10 @@ const COMMANDS = {
       if (!isApi && !data.detected.includes(name)) fail(`${name} was not detected on this machine`);
       if (isApi) {
         console.log(`${name}: ${formatUsage(status)}`);
+        if (!status?.error && status?.quotas?.length) {
+          const width = Math.max(8, ...status.quotas.map((q) => cleanLabel(q.label).length));
+          printRateLimitRows(status.quotas, width);
+        }
         if (status?.note) console.log(dim(`note: ${status.note}`));
       } else {
         const width = Math.max(8, ...(status?.windows ?? []).map((w) => cleanLabel(w.label).length));

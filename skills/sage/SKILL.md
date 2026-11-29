@@ -1,61 +1,76 @@
 ---
 name: sage
-description: Check LLM API usage, spend, and billing cycle for OpenAI, Anthropic (Claude), and Kimi (Moonshot) via the sage CLI. Use when the user asks about API usage, current spend, remaining balance, or billing cycle status for these providers.
+description: Check LLM API usage, spend, quotas, balances, billing cycles, and subscription limits via the sage CLI for OpenAI, Anthropic (Claude), Google Gemini, Kimi (Moonshot), and Cursor. Use when the user asks about API spend, RPM/TPM/RPD quotas, remaining balance, billing-cycle status, or Claude Max, Codex, Gemini CLI (Google AI Pro/Ultra), Kimi Code, or Cursor subscription windows.
 ---
 
-# sage — LLM usage & billing cycle checks
+# sage — LLM usage, quota & billing-cycle checks
 
-`sage` is a local-only CLI that reports the current billing cycle and API
-usage/spend for OpenAI, Anthropic (Claude), and Kimi (Moonshot). All data lives
-in `~/.sage/`; there is no account, server, or telemetry.
+`sage` is a local-only CLI that reports billing-cycle spend, quotas, balances,
+and subscription limits for OpenAI, Anthropic (Claude), Google Gemini, Kimi
+(Moonshot), and Cursor. All state lives in `~/.sage/` with no account, server,
+or telemetry.
 
 ## When to use
 
-- "How much have I spent on OpenAI this month?"
-- "What's my Claude API usage / current cycle?"
-- "Check my Kimi balance."
-- "How much of my Claude Max / Codex / Kimi Code / Cursor subscription have I used?"
-- "When does my weekly limit reset?"
+- "How much have I spent on OpenAI / Anthropic / Gemini this month?"
+- "What are my Gemini API RPM/TPM quotas or cycle request counts?"
+- "Check my Kimi balance or billing cycle reset date."
+- "How much of my Claude Max / Codex / Gemini CLI (Google AI Pro/Ultra) / Kimi Code / Cursor subscription is left?"
+- "When does my weekly or model quota reset?"
 
-## How to use
+## Run the CLI
 
-Run the CLI (never read `~/.sage/config.json` yourself — it contains API keys):
+Query usage through the CLI and keep `~/.sage/config.json` unread (it stores API keys):
 
 ```bash
 sage status --json      # { cycle, api, subscriptions } — machine-readable
-sage usage openai       # one API-key provider, human-readable
-sage usage codex        # one subscription, human-readable
+sage usage gemini       # one API provider (openai, anthropic, gemini, kimi)
+sage usage gemini-cli   # one subscription (claude, codex, gemini-cli, kimi-code, cursor)
 sage cycle              # cycle boundaries and days remaining
 ```
 
-If `sage` is not on PATH, use `bunx @thedevdavid/sage ...` instead.
+If `sage` is not on `PATH`, run `bunx @thedevdavid/sage ...`.
 
-API-key providers live under `api` in the JSON; subscriptions (Claude Max,
-ChatGPT/Codex, Kimi Code — auto-detected from local desktop/CLI sessions) live
-under `subscriptions`, each with `plan` and `windows[]` (`label`,
-`usedPercent`, `resetsAt`). Sage reads local provider sessions and refreshes
-only the provider tokens that can be safely rotated through their existing
-credential stores. If Claude Desktop is present, it is preferred over the
-separate Claude Code credential; if a provider still shows an expired-session
-error, report the provider's actionable recovery message.
+### Output contract
 
-## First run / missing provider
+- `api` holds configured API providers (`usage.spent`, `usage.balance`,
+  `usage.requests`, `quotas[]`, and `note`).
+- `subscriptions` holds auto-detected local desktop/CLI sessions (`plan`,
+  `windows[]` with `label`, `usedPercent`, `resetsAt`, optional `category`,
+  `limit`, `remaining`, `unit`).
+- Claude Desktop is preferred over Claude Code when both exist. Codex and
+  Gemini CLI tokens are read-only; if a provider reports an expired-session or
+  project-access error, relay its exact recovery command.
+- Whenever a provider includes `stale: true`, tell the user the live fetch
+  failed and the numbers are cached.
 
-If a provider is not configured, tell the user to run interactively (key entry
-is a hidden prompt):
+## Missing provider setup
+
+When a provider is not configured, direct the user to run `sage add` interactively
+so secrets stay hidden:
 
 ```bash
-sage add openai      # or anthropic, kimi
+sage add openai      # or anthropic, gemini, kimi
 ```
 
-Notes to communicate honestly:
+For Google Gemini spend and quotas, users can also pass GCP flags:
 
-- OpenAI and Anthropic only expose spend data with an **admin key**; with a
-  regular key sage reports key validity, not spend.
-- Kimi reports account balance (no per-cycle spend API exists).
-- The billing cycle is anchored to a user-set monthly reset day
-  (`sage cycle --set-reset-day N`, default 1); no provider exposes the
-  real billing cycle via API.
+```bash
+sage add gemini --project PROJECT_ID --adc --billing-table PROJECT.DATASET.TABLE
+```
 
-If the output shows `stale`/cached data, say so — it means the fetch failed and
-the last known values are being shown.
+## Provider capability bounds
+
+Communicate these limits honestly instead of guessing:
+
+- **OpenAI & Anthropic**: regular API keys report validity only; an admin key
+  unlocks per-cycle spend.
+- **Google Gemini**: an AI Studio API key reports validity only; a GCP
+  `--project` with ADC (`gcloud auth application-default login`) or
+  `--service-account PATH` unlocks Cloud Monitoring cycle request counts and
+  RPM/TPM/RPD quotas; `--billing-table project.dataset.table` unlocks
+  authoritative Cloud Billing BigQuery cycle spend.
+- **Kimi (Moonshot)**: reports account balance (no per-cycle spend API exists).
+- **Billing cycle**: anchored to a user-chosen monthly reset day via
+  `sage cycle --set-reset-day N` (default `1`); no provider exposes your real
+  billing cycle over API.

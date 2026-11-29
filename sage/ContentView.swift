@@ -14,6 +14,10 @@ struct ContentView: View {
     @State private var newProvider = "openai"
     @State private var newApiKey = ""
     @State private var newAdminKey = ""
+    @State private var newProjectId = ""
+    @State private var newBillingTable = ""
+    @State private var newServiceAccountPath = ""
+    @State private var newUseAdc = false
     @State private var addError: String?
     @State private var isSaving = false
     private let timer = Timer.publish(every: 15 * 60, on: .main, in: .common).autoconnect()
@@ -66,10 +70,12 @@ struct ContentView: View {
         switch name {
         case "claude": return .orange
         case "codex": return .green
+        case "gemini-cli": return .blue
         case "kimi-code": return .indigo
         case "cursor": return .primary
         case "openai": return .green
         case "anthropic": return .orange
+        case "gemini": return .blue
         case "kimi": return .indigo
         default: return .secondary
         }
@@ -82,7 +88,9 @@ struct ContentView: View {
     }
 
     private func providerRow(_ name: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        let status = store.statuses[name]
+        let quotas = (status?.error == nil) ? Array((status?.quotas ?? []).prefix(4)) : []
+        return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Circle().fill(brandColor(name)).frame(width: 7, height: 7)
                 Text(SageStore.providerLabels[name] ?? name)
@@ -91,6 +99,11 @@ struct ContentView: View {
             Text(store.usageText(for: name))
                 .font(.caption)
                 .foregroundStyle(store.isStale(name) ? .orange : .secondary)
+            if !quotas.isEmpty {
+                ForEach(quotas, id: \.label) { window in
+                    rateWindowRow(window)
+                }
+            }
         }
     }
 
@@ -221,7 +234,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Nothing to show yet.")
                 .font(.subheadline)
-            Text("Add an API key with the + button, or sign in to Claude Desktop, Claude Code, Codex, or Kimi Code — subscriptions appear automatically.")
+            Text("Add an API key with the + button, or sign in to Claude Desktop, Claude Code, Codex, Gemini CLI, Kimi Code, or Cursor — subscriptions appear automatically.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -230,20 +243,46 @@ struct ContentView: View {
 
     // MARK: - Add-key form
 
+    private var canSaveProvider: Bool {
+        if isSaving { return false }
+        if newProvider == "gemini" {
+            return !newApiKey.isEmpty
+                || !newProjectId.isEmpty
+                || !newBillingTable.isEmpty
+                || !newServiceAccountPath.isEmpty
+                || newUseAdc
+        }
+        return !newApiKey.isEmpty
+    }
+
     private var addForm: some View {
         VStack(alignment: .leading, spacing: 8) {
             Picker("Provider", selection: $newProvider) {
                 Text("OpenAI").tag("openai")
                 Text("Anthropic").tag("anthropic")
+                Text("Gemini").tag("gemini")
                 Text("Kimi").tag("kimi")
             }
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            SecureField("API key", text: $newApiKey)
-                .textFieldStyle(.roundedBorder)
-            SecureField("Admin key (optional, enables spend)", text: $newAdminKey)
-                .textFieldStyle(.roundedBorder)
+            if newProvider == "gemini" {
+                SecureField("API key (optional if using GCP)", text: $newApiKey)
+                    .textFieldStyle(.roundedBorder)
+                TextField("GCP project ID (optional, Cloud Monitoring)", text: $newProjectId)
+                    .textFieldStyle(.roundedBorder)
+                TextField("BigQuery billing table project.dataset.table", text: $newBillingTable)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Service account JSON path (optional)", text: $newServiceAccountPath)
+                    .textFieldStyle(.roundedBorder)
+                Toggle("Use gcloud ADC", isOn: $newUseAdc)
+                    .font(.caption)
+            } else {
+                SecureField("API key", text: $newApiKey)
+                    .textFieldStyle(.roundedBorder)
+                SecureField("Admin key (optional, enables spend)", text: $newAdminKey)
+                    .textFieldStyle(.roundedBorder)
+            }
 
             if let addError {
                 Text(addError)
@@ -256,7 +295,14 @@ struct ContentView: View {
                     isSaving = true
                     addError = nil
                     Task {
-                        let error = await store.addProvider(newProvider, apiKey: newApiKey, adminKey: newAdminKey)
+                        let error = await store.addProvider(
+                            newProvider,
+                            apiKey: newApiKey,
+                            adminKey: newProvider == "gemini" ? nil : newAdminKey,
+                            projectId: newProvider == "gemini" ? newProjectId : nil,
+                            billingTable: newProvider == "gemini" ? newBillingTable : nil,
+                            serviceAccountPath: newProvider == "gemini" ? newServiceAccountPath : nil,
+                            useAdc: newProvider == "gemini" ? newUseAdc : false)
                         isSaving = false
                         if let error {
                             addError = "saved, but validation failed: \(error)"
@@ -264,10 +310,14 @@ struct ContentView: View {
                             showingAddForm = false
                             newApiKey = ""
                             newAdminKey = ""
+                            newProjectId = ""
+                            newBillingTable = ""
+                            newServiceAccountPath = ""
+                            newUseAdc = false
                         }
                     }
                 }
-                .disabled(newApiKey.isEmpty || isSaving)
+                .disabled(!canSaveProvider)
                 Button("Cancel") {
                     showingAddForm = false
                     addError = nil

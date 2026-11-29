@@ -3,10 +3,11 @@
 Know your LLM usage at a glance. Nothing else.
 
 sage is a tiny, open-source, **local-only** toolkit that shows what you have
-left: **subscription** usage for Claude Max, ChatGPT (Codex), Kimi Code, and
-Cursor — plus billing-cycle spend/balance for **OpenAI**, **Anthropic**, and
-**Kimi (Moonshot)** API keys. No signup, no server, no database, no telemetry —
-everything lives in `~/.sage/` on your machine.
+left: **subscription** usage for Claude Max, ChatGPT (Codex), Gemini CLI,
+Kimi Code, and Cursor — plus billing-cycle spend, quotas, and balance for
+**OpenAI**, **Anthropic**, **Google Gemini**, and **Kimi (Moonshot)** APIs. No
+signup, no server, no database, no telemetry — everything lives in `~/.sage/`
+on your machine.
 
 Four pieces, one shared local store (the website is just this product's page):
 
@@ -31,7 +32,8 @@ Or without Homebrew: run the CLI straight from npm
 ## Quick start
 
 ```bash
-sage add openai      # or anthropic, kimi — prompts securely for your key
+sage add openai      # or anthropic, gemini, kimi — prompts securely for your key
+sage add gemini --project MY_GCP_PROJECT --adc --billing-table BILLING_PROJECT.DATASET.TABLE
 sage status
 ```
 
@@ -39,11 +41,15 @@ sage status
 ● claude · Max (20x)
   Weekly       ████████░░░░░░░░ 52% left · 3d 4h
   Session (5h) ██░░░░░░░░░░░░░░ 87% left · 2h 10m
+● gemini-cli · Google AI Pro
+  Model limits
+    gemini-4-hydrogen ███░░░░░░░░░░░░░ 82% left · 18h 12m
 ● cursor · Pro
   Monthly █████░░░░░░░░░░░ 34% left · 2026-08-06
 
 API keys
   openai     $14.20 spent this cycle
+  gemini     $6.85 spent this cycle · 1,420 reqs
   kimi       38.44 CNY balance
   cycle: day 12/31 · resets 2026-09-01 (19d left)
 ```
@@ -52,14 +58,16 @@ API keys
 
 Nothing to configure: sage auto-detects local sessions from Claude Desktop
 (its encrypted `Cookies` database and Keychain safe-storage item), Claude
-Code, Codex, Kimi Code, or Cursor (its `state.vscdb`), and queries the same
-backend endpoints those tools use. Claude Desktop's session is preferred when
-present, so Claude Max does not require a separate Claude Code login. Expiring
-Kimi Code access tokens are refreshed through Kimi Code's existing local OAuth
-credential store; no tool or browser is opened. Env overrides:
-`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`, `KIMI_CODE_API_KEY`.
+Code, Codex, Gemini CLI (`~/.gemini/oauth_creds.json`), Kimi Code, or Cursor
+(its `state.vscdb`), and queries the same backend endpoints those tools use.
+Claude Desktop's session is preferred when present, so Claude Max does not
+require a separate Claude Code login. Expiring Kimi Code access tokens are
+refreshed through Kimi Code's existing local OAuth credential store; Gemini CLI
+and Codex tokens are read-only; no tool or browser is opened. Env overrides:
+`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_HOME`, `GEMINI_CLI_OAUTH_TOKEN`,
+`GEMINI_CLI_HOME`, `GOOGLE_CLOUD_PROJECT`, `KIMI_CODE_API_KEY`.
 
-You get plan name, usage windows (session/weekly/monthly), and reset times.
+You get plan name, usage windows (session/weekly/monthly/model), and reset times.
 An expired session shows the provider's own recovery step instead of stale
 numbers.
 
@@ -72,6 +80,11 @@ sage never invents numbers — provider APIs differ a lot:
   spend (`/v1/organization/costs`).
 - **Anthropic**: regular key → validity only. Add an **admin key**
   (`sk-ant-admin…`) for per-cycle spend (`/v1/organizations/cost_report`).
+- **Google Gemini**: AI Studio key → validity only (`generativelanguage.googleapis.com/v1/models`
+  via `x-goog-api-key`). Add a GCP `--project` with `--adc` (gcloud Application
+  Default Credentials) or `--service-account PATH` for Cloud Monitoring
+  request counts and RPM/TPM/RPD quotas, and add `--billing-table project.dataset.table`
+  for authoritative Cloud Billing BigQuery cycle spend.
 
 No provider exposes your actual billing cycle via API, so sage anchors the
 cycle to a monthly reset day you choose:
@@ -84,8 +97,10 @@ sage cycle --set-reset-day 15
 
 ```
 sage status [--json]               cycle + usage for keys and subscriptions (default)
-sage add <provider>                add an API key (openai, anthropic, kimi)
+sage add <provider>                add an API provider (openai, anthropic, gemini, kimi)
     [--key K] [--admin-key K]        prompts securely when flags are omitted
+    [--project P] [--billing-table P.D.T] [--service-account PATH] [--adc]
+                                     Google Cloud spend & quota options for gemini
 sage remove <provider>             remove an API-key provider
 sage usage [name] [--json]         detailed usage for one source or all of them
 sage cycle [--set-reset-day N]     show billing cycle, or set the monthly reset day
@@ -98,8 +113,10 @@ sage version                       show version
 
 ## Local storage
 
-- `~/.sage/config.json` — keys + cycle reset day, written `chmod 600`. Shared by
-  the CLI and the menu bar app (you can add keys from either).
+- `~/.sage/config.json` — keys, optional GCP project/table/service-account path
+  settings, and cycle reset day, written `chmod 600`. Shared by the CLI and the
+  menu bar app (you can add providers from either). Service-account private keys
+  and gcloud ADC tokens remain in their original files and are never copied.
 - `~/.sage/cache.json` — last successful fetch per provider, so the menu bar
   app and offline runs still show something (marked as cached).
 
@@ -127,8 +144,9 @@ Or via the CLI (same SKILL.md, copied to `~/.agents/skills/sage/`, or
 sage skill install [--project]
 ```
 
-Your coding agent then knows to run `sage status --json` when you ask
-about API spend or cycle status — without ever reading your keys.
+Your coding agent then knows to run `sage status --json` when you ask about
+API spend, RPM/TPM/RPD quotas, balances, subscription limits, or cycle status —
+without ever reading your keys.
 
 ## Development
 

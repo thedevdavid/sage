@@ -706,6 +706,156 @@ nonisolated func fetchCursorSubscription() async throws -> ProviderStatus {
                           plan: membership?.capitalized, windows: windows)
 }
 
+// MARK: - Gemini CLI (subscription)
+
+// Gemini CLI stores OAuth credentials in ~/.gemini/oauth_creds.json.
+// Read-only: we never mutate Gemini CLI's refresh tokens.
+private struct GeminiCliCredentials {
+    let accessToken: String
+    let expiresAtMs: Double?
+}
+
+nonisolated private func geminiCliDir() -> URL {
+    if let custom = ProcessInfo.processInfo.environment["GEMINI_CLI_HOME"], !custom.isEmpty {
+        return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+    }
+    return homeDir(".gemini")
+}
+
+nonisolated private func geminiCliCredentials() -> GeminiCliCredentials? {
+    if let envToken = ProcessInfo.processInfo.environment["GEMINI_CLI_OAUTH_TOKEN"], !envToken.isEmpty {
+        return GeminiCliCredentials(accessToken: envToken, expiresAtMs: nil)
+    }
+    guard let json = readJSONFile(geminiCliDir().appendingPathComponent("oauth_creds.json")),
+          let token = json["access_token"] as? String, !token.isEmpty else { return nil }
+    let rawExp = number(json["expiry_date"] ?? json["expires_at"])
+    let expiresAtMs = rawExp.map { $0 < 1_000_000_000_000 ? $0 * 1000 : $0 }
+    return GeminiCliCredentials(accessToken: token, expiresAtMs: expiresAtMs)
+}
+
+nonisolated private func geminiCliConfiguredProject() -> String? {
+    if let envProject = ProcessInfo.processInfo.environment["GOOGLE_CLOUD_PROJECT"], !envProject.isEmpty {
+        return envProject
+    }
+    guard let settings = readJSONFile(geminiCliDir().appendingPathComponent("settings.json")) else { return nil }
+    return (settings["googleCloudProject"] as? String) ?? (settings["project"] as? String)
+}
+
+nonisolated func geminiCliAvailable() -> Bool {
+    geminiCliCredentials() != nil
+}
+
+nonisolated private func formatGeminiPlan(_ loadData: [String: Any]?) -> String? {
+    let tier = (loadData?["paidTier"] as? [String: Any]) ?? (loadData?["currentTier"] as? [String: Any])
+    let id = (tier?["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    switch id {
+    case "g1-ultra-tier", "google-ai-ultra", "ultra-tier": return "Google AI Ultra"
+    case "g1-pro-tier", "google-ai-pro", "pro-tier": return "Google AI Pro"
+    case "standard-tier": return "Standard"
+    case "free-tier": return "Free"
+    default: break
+    }
+    if let name = (tier?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+        return name
+    }
+    guard !id.isEmpty else { return nil }
+    return id
+        .replacingOccurrences(of: "-tier", with: "")
+        .replacingOccurrences(of: "-", with: " ")
+        .replacingOccurrences(of: "_", with: " ")
+        .capitalized
+}
+
+nonisolated func fetchGeminiCliSubscription() async throws -> ProviderStatus {
+    let expiredMessage = "Gemini CLI session expired — run `gemini` once to refresh it"
+    guard let creds = geminiCliCredentials() else {
+        throw ProviderError.http(0, "no Gemini CLI credentials found")
+    }
+    if let expiresAtMs = creds.expiresAtMs, expiresAtMs < Date().timeIntervalSince1970 * 1000 {
+        throw ProviderError.http(401, expiredMessage)
+    }
+
+    let base = "https://cloudcode-pa.googleapis.com"
+    let configuredProject = geminiCliConfiguredProject()
+    var baseHeaders = [
+        "Authorization": "Bearer \(creds.accessToken)",
+        "Accept": "application/json",
+    ]
+    if let configuredProject { baseHeaders["x-goog-user-project"] = configuredProject }
+
+    var loadBody: [String: Any] = [
+        "metadata": [
+            "ideType": "IDE_UNSPECIFIED",
+            "platform": "PLATFORM_UNSPECIFIED",
+            "pluginType": "GEMINI",
+        ],
+    ]
+    if let configuredProject { loadBody["cloudaicompanionProject"] = configuredProject }
+
+    var loadData: [String: Any]?
+    do {
+        let raw = try await httpJSON(
+            URL(string: "\(base)/v1internal:loadCodeAssist")!,
+            headers: baseHeaders,
+            method: "POST",
+            body: try JSONSerialization.data(withJSONObject: loadBody))
+        loadData = raw as? [String: Any]
+    } catch ProviderError.http(401, _) {
+        throw ProviderError.http(401, expiredMessage)
+    } catch ProviderError.http(403, _) {
+        throw ProviderError.http(403, "Gemini CLI project access denied — set GOOGLE_CLOUD_PROJECT or run `gemini` once to refresh")
+    } catch {
+        loadData = nil
+    }
+
+    let projectId: String? =
+        ((loadData?["cloudaicompanionProject"] as? [String: Any])?["id"] as? String)
+        ?? (loadData?["cloudaicompanionProject"] as? String)
+        ?? configuredProject
+
+    var quotaHeaders = [
+        "Authorization": "Bearer \(creds.accessToken)",
+        "Accept": "application/json",
+    ]
+    if let projectId { quotaHeaders["x-goog-user-project"] = projectId }
+    let quotaBodyObj: [String: Any] = projectId.map { ["project": $0] } ?? [:]
+
+    let quotaJSON: Any
+    do {
+        quotaJSON = try await httpJSON(
+            URL(string: "\(base)/v1internal:retrieveUserQuota")!,
+            headers: quotaHeaders,
+            method: "POST",
+            body: try JSONSerialization.data(withJSONObject: quotaBodyObj))
+    } catch ProviderError.http(401, _) {
+        throw ProviderError.http(401, expiredMessage)
+    } catch ProviderError.http(403, _) {
+        throw ProviderError.http(403, "Gemini CLI quota access denied — set GOOGLE_CLOUD_PROJECT or enable cloudaicompanion.googleapis.com")
+    }
+
+    let quotaData = quotaJSON as? [String: Any] ?? [:]
+    var byModel: [String: UsageWindow] = [:]
+    var modelOrder: [String] = []
+    for bucket in quotaData["buckets"] as? [[String: Any]] ?? [] {
+        guard let remaining = number(bucket["remainingFraction"]) else { continue }
+        let clamped = min(1.0, max(0.0, remaining))
+        let usedPercent = ((1.0 - clamped) * 1000.0).rounded() / 10.0
+        let model = ((bucket["modelId"] as? String) ?? (bucket["model"] as? String) ?? "Gemini")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resetsAt = (bucket["resetTime"] as? String) ?? (bucket["reset_time"] as? String)
+        if byModel[model] == nil { modelOrder.append(model) }
+        if let existing = byModel[model], (existing.usedPercent ?? 0) >= usedPercent {
+            continue
+        }
+        byModel[model] = UsageWindow(label: model, usedPercent: usedPercent, resetsAt: resetsAt, category: "model")
+    }
+
+    let windows = modelOrder.compactMap { byModel[$0] }
+    return ProviderStatus(ok: true, usageAvailable: true, usage: nil, note: nil, error: nil,
+                          fetchedAt: nil, kind: "subscription", plan: formatGeminiPlan(loadData),
+                          windows: windows, credits: nil)
+}
+
 // MARK: - Window ordering (main quota first: weekly/monthly → session/rate-limit → other)
 
 nonisolated func windowRank(_ label: String) -> Int {

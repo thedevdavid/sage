@@ -18,3 +18,16 @@ export function promptSecret(question) {
     });
   });
 }
+
+// Prompt with normal echoed input (for non-secret config like GCP project IDs or paths).
+// Non-interactive (piped/CI): resolves to '' immediately — use CLI flags instead.
+export function promptText(question) {
+  if (!process.stdin.isTTY) return Promise.resolve('');
+  return new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer.trim());
+    });
+  });
+}
