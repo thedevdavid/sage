@@ -37,6 +37,24 @@ nonisolated func httpData(
     return data
 }
 
+nonisolated func decodeHTTPJSON(_ data: Data) throws -> Any {
+    let trimmed = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return [:] }
+    do {
+        return try JSONSerialization.jsonObject(with: data)
+    } catch {
+        throw ProviderError.message("invalid JSON response: \(error.localizedDescription)")
+    }
+}
+
+nonisolated func decodeHTTPJSONObject(_ data: Data) throws -> [String: Any] {
+    let parsed = try decodeHTTPJSON(data)
+    guard let dict = parsed as? [String: Any] else {
+        throw ProviderError.message("expected JSON object response")
+    }
+    return dict
+}
+
 nonisolated func httpJSON(
     _ url: URL,
     headers: [String: String],
@@ -45,7 +63,7 @@ nonisolated func httpJSON(
     contentType: String = "application/json"
 ) async throws -> Any {
     let data = try await httpData(url, headers: headers, method: method, body: body, contentType: contentType)
-    return (try? JSONSerialization.jsonObject(with: data)) ?? [:]
+    return try decodeHTTPJSON(data)
 }
 
 nonisolated func httpJSONObject(
@@ -55,7 +73,8 @@ nonisolated func httpJSONObject(
     body: Data? = nil,
     contentType: String = "application/json"
 ) async throws -> [String: Any] {
-    try await httpJSON(url, headers: headers, method: method, body: body, contentType: contentType) as? [String: Any] ?? [:]
+    let data = try await httpData(url, headers: headers, method: method, body: body, contentType: contentType)
+    return try decodeHTTPJSONObject(data)
 }
 
 nonisolated func httpDecodable<T: Decodable>(

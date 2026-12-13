@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { httpJson } from '../http.js';
-import { throwIfExpired, rethrowIfUnauthorized } from '../util.js';
+import { throwIfExpired, rethrowIfUnauthorized, toFiniteNumber } from '../util.js';
 
 // Codex CLI stores ChatGPT OAuth tokens in ~/.codex/auth.json.
 // We only ever READ the access token — never refresh (tokens rotate).
@@ -20,8 +20,8 @@ async function readAuth() {
 // Window labels come from the window's own duration — OpenAI has used both
 // 5-hour and weekly windows in the primary slot.
 function windowLabel(seconds) {
-  const s = Number(seconds);
-  if (!Number.isFinite(s)) return 'Limit';
+  const s = toFiniteNumber(seconds);
+  if (s === null) return 'Limit';
   if (s >= 604800) return 'Weekly';
   if (s >= 86400) return `${Math.round(s / 86400)}d window`;
   if (s >= 3600) return `Session (${Math.round(s / 3600)}h)`;
@@ -29,12 +29,13 @@ function windowLabel(seconds) {
 }
 
 function windowFrom(w, labelOverride) {
-  const used = Number(w?.used_percent);
-  if (!w || !Number.isFinite(used)) return null;
+  const used = toFiniteNumber(w?.used_percent);
+  if (!w || used === null) return null;
+  const resetAt = toFiniteNumber(w.reset_at);
   return {
     label: labelOverride ?? windowLabel(w.limit_window_seconds),
     usedPercent: used,
-    resetsAt: w.reset_at ? new Date(Number(w.reset_at) * 1000).toISOString() : null,
+    resetsAt: resetAt !== null ? new Date(resetAt * 1000).toISOString() : null,
   };
 }
 
@@ -43,7 +44,8 @@ const EXPIRED_ERROR = 'Codex session expired — run any codex command once to r
 function jwtExpMs(token) {
   try {
     const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
-    return payload?.exp ? Number(payload.exp) * 1000 : null;
+    const exp = toFiniteNumber(payload?.exp);
+    return exp !== null ? exp * 1000 : null;
   } catch {
     return null;
   }

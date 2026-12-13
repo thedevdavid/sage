@@ -140,7 +140,7 @@ function formatQuotaLabel(metricName, limitName, model) {
   return `${base} (${unit})`;
 }
 
-export function parseMonitoringQuotas(usageData, limitData, requestData) {
+export function parseMonitoringQuotas(usageData, limitData, requestData, { usageError = null } = {}) {
   let requests = null;
   for (const series of requestData?.timeSeries ?? []) {
     for (const point of series?.points ?? []) {
@@ -175,28 +175,44 @@ export function parseMonitoringQuotas(usageData, limitData, requestData) {
     }
   }
 
+  const usageAvailable = usageData !== null && usageData !== undefined && !usageError;
   const quotas = [];
   for (const [key, entry] of limitsByKey) {
+    const label = formatQuotaLabel(entry.metricName, entry.limitName, entry.model);
+    const unit = inferQuotaUnit(entry.metricName, entry.limitName);
+    if (!usageAvailable) {
+      quotas.push({
+        label,
+        usedPercent: null,
+        resetsAt: null,
+        category: 'rate',
+        limit: entry.limit,
+        unit,
+      });
+      continue;
+    }
     const used = usageByKey.get(key) ?? 0;
     const usedPercent = Math.min(100, Math.round((used / entry.limit) * 1000) / 10);
     quotas.push({
-      label: formatQuotaLabel(entry.metricName, entry.limitName, entry.model),
+      label,
       usedPercent,
       resetsAt: null,
       category: 'rate',
       limit: entry.limit,
       remaining: Math.max(0, Math.round((entry.limit - used) * 10) / 10),
-      unit: inferQuotaUnit(entry.metricName, entry.limitName),
+      unit,
     });
   }
 
   // Prefer actively used quotas first, then highest utilization, then alphabetical.
   quotas.sort((a, b) => {
-    if (b.usedPercent !== a.usedPercent) return b.usedPercent - a.usedPercent;
+    const aPct = a.usedPercent ?? -1;
+    const bPct = b.usedPercent ?? -1;
+    if (bPct !== aPct) return bPct - aPct;
     return a.label.localeCompare(b.label);
   });
 
-  return { requests, quotas };
+  return { requests, quotas, usageAvailable, usageError };
 }
 
 const MAX_MONITORING_PAGES = 20;
@@ -228,7 +244,7 @@ export async function fetchAllMonitoringTimeSeries(projectId, params, headers, {
   return { timeSeries };
 }
 
-async function fetchMonitoringSummary(projectId, cycle, headers, { fetchImpl = fetch } = {}) {
+export async function fetchMonitoringSummary(projectId, cycle, headers, { fetchImpl = fetch } = {}) {
   const nowMs = Date.now();
   const cycleEndMs = Math.min(nowMs, new Date(cycle.end).getTime());
   const nowIso = new Date(nowMs).toISOString();
@@ -258,12 +274,16 @@ async function fetchMonitoringSummary(projectId, cycle, headers, { fetchImpl = f
     'aggregation.perSeriesAligner': 'ALIGN_MAX',
   };
 
+  let usageError = null;
   const [usageData, limitData, requestData] = await Promise.all([
-    fetchAllMonitoringTimeSeries(projectId, usageParams, headers, { fetchImpl }).catch(() => null),
+    fetchAllMonitoringTimeSeries(projectId, usageParams, headers, { fetchImpl }).catch((err) => {
+      usageError = err?.message || String(err);
+      return null;
+    }),
     fetchAllMonitoringTimeSeries(projectId, limitParams, headers, { fetchImpl }).catch(() => null),
     fetchAllMonitoringTimeSeries(projectId, requestParams, headers, { fetchImpl }),
   ]);
-  return parseMonitoringQuotas(usageData, limitData, requestData);
+  return parseMonitoringQuotas(usageData, limitData, requestData, { usageError });
 }
 
 // Google Gemini API keys validate via /v1/models (x-goog-api-key header) but
@@ -306,7 +326,7 @@ export async function fetchStatus({ apiKey, projectId, billingTable, serviceAcco
   }
 
   let spend = null;
-  let monitoring = { requests: null, quotas: [] };
+  let monitoring = { requests: null, quotas: [], usageAvailable: true, usageError: null };
 
   const tasks = [];
   if (billingTable) {
@@ -334,15 +354,23 @@ export async function fetchStatus({ apiKey, projectId, billingTable, serviceAcco
   if (monitoring.requests !== null) {
     usage.requests = monitoring.requests;
   }
-  const hasUsage = Object.keys(usage).length > 0 || monitoring.quotas.length > 0;
+  const hasUsage =
+    Boolean(spend) ||
+    monitoring.requests !== null ||
+    (monitoring.usageAvailable && monitoring.quotas.length > 0);
+  const notes = [];
+  if (monitoring.usageError) {
+    notes.push(`quota usage unavailable: ${monitoring.usageError}`);
+  }
+  if (!spend) {
+    notes.push('Cloud Monitoring quotas/requests · add --billing-table project.dataset.table for cycle spend');
+  }
 
   return {
     ok: true,
-    usageAvailable: hasUsage,
+    usageAvailable: monitoring.usageError ? false : hasUsage,
     usage: Object.keys(usage).length > 0 ? usage : null,
     quotas: monitoring.quotas,
-    note: spend
-      ? null
-      : 'Cloud Monitoring quotas/requests · add --billing-table project.dataset.table for cycle spend',
+    note: notes.length > 0 ? notes.join(' · ') : null,
   };
 }

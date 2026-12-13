@@ -4,7 +4,7 @@ import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { createDecipheriv, pbkdf2Sync } from 'node:crypto';
 import { httpJson } from '../http.js';
-import { canonicalBucketKey } from '../util.js';
+import { canonicalBucketKey, toFiniteNumber } from '../util.js';
 
 const execFileP = promisify(execFile);
 const CLAUDE_DATA_DIR = join(homedir(), 'Library', 'Application Support', 'Claude');
@@ -130,12 +130,12 @@ function extractModelLabel(value) {
 
 function parseRateLimitEntry(value, fallbackLabel = null) {
   const detail = value?.detail && typeof value.detail === 'object' ? value.detail : value;
-  const limit = Number(detail?.limit ?? value?.capacity);
-  const remaining = Number(detail?.remaining);
-  const directUsed = Number(detail?.utilization ?? detail?.used_percent ?? detail?.percent);
-  const hasLimit = Number.isFinite(limit);
-  const hasRemaining = Number.isFinite(remaining);
-  const usedPercent = Number.isFinite(directUsed)
+  const limit = toFiniteNumber(detail?.limit ?? value?.capacity);
+  const remaining = toFiniteNumber(detail?.remaining);
+  const directUsed = toFiniteNumber(detail?.utilization ?? detail?.used_percent ?? detail?.percent);
+  const hasLimit = limit !== null;
+  const hasRemaining = remaining !== null;
+  const usedPercent = directUsed !== null
     ? directUsed
     : hasLimit && hasRemaining && limit > 0
       ? Math.round(((limit - remaining) / limit) * 1000) / 10
@@ -160,21 +160,21 @@ export function parseClaudeUsage(data, organization) {
   ]);
   for (const [key, label] of [['five_hour', 'Session (5h)'], ['seven_day', 'Weekly (all models)'], ...modelNames]) {
     const value = data?.[key];
-    const used = Number(value?.utilization);
-    if (!Number.isFinite(used)) continue;
+    const used = toFiniteNumber(value?.utilization);
+    if (used === null) continue;
     windows.push({ label: label ?? key, usedPercent: used, resetsAt: value?.resets_at ?? null, ...(modelNames.has(key) ? { category: 'model' } : {}) });
   }
   for (const [key, value] of Object.entries(data ?? {})) {
     if (!key.startsWith('seven_day_') || modelNames.has(key) || !value || typeof value !== 'object') continue;
-    const used = Number(value.utilization);
-    if (Number.isFinite(used)) {
+    const used = toFiniteNumber(value.utilization);
+    if (used !== null) {
       windows.push({ label: modelLabelFromKey(key), usedPercent: used, resetsAt: value.resets_at ?? null, category: 'model' });
     }
   }
   for (const value of data?.model_limits ?? []) {
     const model = extractModelLabel(value);
-    const used = Number(value?.utilization ?? value?.used_percent ?? value?.percent);
-    if (model && Number.isFinite(used)) {
+    const used = toFiniteNumber(value?.utilization ?? value?.used_percent ?? value?.percent);
+    if (model && used !== null) {
       windows.push({ label: model, usedPercent: used, resetsAt: value?.resets_at ?? value?.reset_at ?? null, category: 'model' });
     }
   }
@@ -193,8 +193,8 @@ export function parseClaudeUsage(data, organization) {
   for (const limit of data?.limits ?? []) {
     const model = extractModelLabel(limit);
     const label = model ?? limit?.kind ?? 'Limit';
-    const used = Number(limit?.percent ?? limit?.utilization);
-    if (!Number.isFinite(used)) continue;
+    const used = toFiniteNumber(limit?.percent ?? limit?.utilization);
+    if (used === null) continue;
     const duplicate = windows.some((existing) => {
       if (model) {
         return existing.category === 'model' && existing.label.toLowerCase() === model.toLowerCase();

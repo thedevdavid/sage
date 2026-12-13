@@ -1,4 +1,5 @@
 import { httpJson } from '../http.js';
+import { toFiniteNumber } from '../util.js';
 
 const BASE = 'https://api.moonshot.ai';
 
@@ -9,17 +10,17 @@ export async function fetchStatus({ apiKey }) {
   });
 
   const inner = data?.data ?? data;
-  const available = Number(inner?.available_balance);
-  const voucher = Number(inner?.voucher_balance);
-  const cash = Number(inner?.cash_balance);
+  const available = toFiniteNumber(inner?.available_balance);
+  const voucher = toFiniteNumber(inner?.voucher_balance);
+  const cash = toFiniteNumber(inner?.cash_balance);
 
   return {
     ok: true,
     usageAvailable: true,
     usage: {
-      balance: Number.isFinite(available) ? Math.round(available * 100) / 100 : null,
-      voucherBalance: Number.isFinite(voucher) ? Math.round(voucher * 100) / 100 : null,
-      cashBalance: Number.isFinite(cash) ? Math.round(cash * 100) / 100 : null,
+      balance: available !== null ? Math.round(available * 100) / 100 : null,
+      voucherBalance: voucher !== null ? Math.round(voucher * 100) / 100 : null,
+      cashBalance: cash !== null ? Math.round(cash * 100) / 100 : null,
       currency: inner?.currency ?? 'CNY',
     },
     note: 'balance-based · no per-cycle spend API',

@@ -1,19 +1,20 @@
 import { httpJson } from '../http.js';
+import { toFiniteNumber } from '../util.js';
 import { readKimiCodeCredentials, readKimiIdentity, refreshKimiCodeCredentials } from './kimi-auth.js';
 
 const BASE = 'https://api.kimi.com/coding/v1';
 
 function percent(used, limit) {
-  const u = Number(used);
-  const l = Number(limit);
-  if (!Number.isFinite(u) || !Number.isFinite(l) || l <= 0) return null;
+  const u = toFiniteNumber(used);
+  const l = toFiniteNumber(limit);
+  if (u === null || l === null || l <= 0) return null;
   return Math.round((u / l) * 1000) / 10;
 }
 
 function windowLabel(window) {
-  const duration = Number(window?.duration);
+  const duration = toFiniteNumber(window?.duration);
   const unit = window?.timeUnit ?? '';
-  if (!Number.isFinite(duration)) return 'Limit';
+  if (duration === null) return 'Limit';
   const minutes = unit.includes('SECOND') ? duration / 60 : duration;
   if (minutes >= 60 * 24 * 7) return 'Weekly';
   if (minutes >= 60) return `${Math.round(minutes / 60)}h`;
@@ -39,32 +40,32 @@ export function parseKimiUsage(usage, me) {
   }
   for (const entry of usage?.limits ?? []) {
     const model = entry?.model?.display_name ?? entry?.model_name ?? entry?.model ?? null;
-    const limit = Number(entry?.detail?.limit);
-    const remaining = Number(entry?.detail?.remaining);
-    const directUsed = Number(entry?.detail?.used);
-    const used = Number.isFinite(directUsed)
+    const limit = toFiniteNumber(entry?.detail?.limit);
+    const remaining = toFiniteNumber(entry?.detail?.remaining);
+    const directUsed = toFiniteNumber(entry?.detail?.used);
+    const used = directUsed !== null
       ? directUsed
-      : Number.isFinite(limit) && Number.isFinite(remaining)
+      : limit !== null && remaining !== null
         ? limit - remaining
         : null;
     const usedPercent = used !== null ? percent(used, limit) : null;
-    if (usedPercent === null && !Number.isFinite(limit) && !Number.isFinite(remaining)) continue;
+    if (usedPercent === null && limit === null && remaining === null) continue;
     const row = {
       label: model ?? windowLabel(entry?.window),
       usedPercent,
       resetsAt: entry?.detail?.resetTime ?? entry?.detail?.reset_at ?? null,
       category: model ? 'model' : 'rate',
     };
-    if (Number.isFinite(limit)) row.limit = limit;
-    if (Number.isFinite(remaining)) row.remaining = remaining;
+    if (limit !== null) row.limit = limit;
+    if (remaining !== null) row.remaining = remaining;
     row.unit = entry?.detail?.unit ?? 'requests';
     windows.push(row);
   }
 
-  const parallelLimit = Number(usage?.parallel?.limit);
-  if (Number.isFinite(parallelLimit)) {
-    const parallelRemaining = Number(usage?.parallel?.remaining);
-    const hasRemaining = Number.isFinite(parallelRemaining);
+  const parallelLimit = toFiniteNumber(usage?.parallel?.limit);
+  if (parallelLimit !== null) {
+    const parallelRemaining = toFiniteNumber(usage?.parallel?.remaining);
+    const hasRemaining = parallelRemaining !== null;
     windows.push({
       label: 'Concurrency',
       usedPercent: hasRemaining ? percent(parallelLimit - parallelRemaining, parallelLimit) : null,

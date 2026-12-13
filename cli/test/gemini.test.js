@@ -12,6 +12,7 @@ import {
 import { discoverProviders } from '../src/providers/index.js';
 import {
   buildBigQuerySpendRequest,
+  fetchMonitoringSummary,
   parseBigQuerySpend,
   parseMonitoringQuotas,
   validateBillingTable,
@@ -193,6 +194,61 @@ describe('Gemini API provider', () => {
       },
     ]);
   });
+
+  test('does not report 0% used / 100% remaining when net_usage fetch fails', async () => {
+    const summary = await fetchMonitoringSummary(
+      'demo-proj',
+      CYCLE,
+      { Authorization: 'Bearer tok' },
+      {
+        fetchImpl: async (url) => {
+          const filter = new URL(String(url)).searchParams.get('filter') ?? '';
+          if (filter.includes('net_usage')) {
+            return new Response(JSON.stringify({ error: { message: 'monitoring permission denied' } }), {
+              status: 403,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          if (filter.includes('quota/limit')) {
+            return new Response(
+              JSON.stringify({
+                timeSeries: [
+                  {
+                    metric: {
+                      labels: {
+                        quota_metric: 'generativelanguage.googleapis.com/generate_content_requests',
+                        limit_name: 'GenerateContentRequestsPerMinutePerProjectPerBaseModel',
+                        base_model: 'gemini-4-hydrogen',
+                      },
+                    },
+                    points: [{ value: { int64Value: '60' } }],
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          return new Response(JSON.stringify({ timeSeries: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      },
+    );
+
+    expect(summary.usageAvailable).toBe(false);
+    expect(summary.usageError).toContain('monitoring permission denied');
+    expect(summary.quotas).toEqual([
+      {
+        label: 'gemini-4-hydrogen (RPM)',
+        usedPercent: null,
+        resetsAt: null,
+        category: 'rate',
+        limit: 60,
+        unit: 'RPM',
+      },
+    ]);
+  });
 });
 
 describe('Gemini CLI subscription adapter', () => {
@@ -204,6 +260,9 @@ describe('Gemini CLI subscription adapter', () => {
           { modelId: 'gemini-4-hydrogen', remainingFraction: 0.75, resetTime: '2026-11-30T00:00:00Z' },
           { modelId: 'gemini-4-hydrogen', remainingFraction: 0.6, resetTime: '2026-11-30T00:00:00Z' },
           { modelId: 'gemini-4-neon', remainingFraction: 0.9, resetTime: '2026-11-30T00:00:00Z' },
+          { modelId: 'ignored-null', remainingFraction: null },
+          { modelId: 'ignored-empty', remainingFraction: '' },
+          { modelId: 'ignored-bool', remainingFraction: false },
         ],
       },
     );

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { httpJson } from '../http.js';
-import { rethrowIfUnauthorized } from '../util.js';
+import { rethrowIfUnauthorized, toFiniteNumber } from '../util.js';
 
 const execFileP = promisify(execFile);
 
@@ -51,12 +51,13 @@ export async function fetchStatus() {
   }
 
   const windows = [];
-  const used = Number(data?.planUsage?.totalPercentUsed);
-  if (Number.isFinite(used)) {
+  const used = toFiniteNumber(data?.planUsage?.totalPercentUsed);
+  if (used !== null) {
+    const billingCycleEnd = toFiniteNumber(data?.billingCycleEnd);
     windows.push({
       label: 'Monthly',
       usedPercent: Math.round(used * 10) / 10,
-      resetsAt: data?.billingCycleEnd ? new Date(Number(data.billingCycleEnd)).toISOString() : null,
+      resetsAt: billingCycleEnd !== null ? new Date(billingCycleEnd).toISOString() : null,
     });
   }
 

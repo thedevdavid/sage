@@ -21,16 +21,25 @@ export async function httpJson(
       body: encodedBody,
       signal: controller.signal,
     });
+    const text = await res.text();
     let json = null;
-    try {
-      json = await res.json();
-    } catch {
-      // non-JSON body; leave null
+    let parseError = null;
+    if (text.trim().length > 0) {
+      try {
+        json = JSON.parse(text);
+      } catch (err) {
+        parseError = err;
+      }
     }
     if (!res.ok) {
       const message =
         json?.error_description ?? json?.error?.message ?? json?.error ?? json?.message ?? `${res.status} ${res.statusText}`;
       const err = new Error(typeof message === 'string' ? message : JSON.stringify(message));
+      err.status = res.status;
+      throw err;
+    }
+    if (parseError) {
+      const err = new Error(`invalid JSON response (${res.status}): ${parseError.message}`);
       err.status = res.status;
       throw err;
     }

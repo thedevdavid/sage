@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { httpJson } from '../http.js';
-import { throwIfExpired, rethrowIfUnauthorized } from '../util.js';
+import { throwIfExpired, rethrowIfUnauthorized, toFiniteNumber } from '../util.js';
 
 const BASE = 'https://cloudcode-pa.googleapis.com';
 const EXPIRED_ERROR = 'Gemini CLI session expired — run `gemini` once to refresh it';
@@ -19,8 +19,8 @@ const TIER_LABELS = new Map([
 ]);
 
 function normalizeExpiryMs(raw) {
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) return null;
+  const value = toFiniteNumber(raw);
+  if (value === null || value <= 0) return null;
   // Gemini CLI writes expiry_date in ms; tolerate seconds too.
   return value < 1e12 ? value * 1000 : value;
 }
@@ -84,8 +84,8 @@ export function parseGeminiCliQuota(loadData, quotaData) {
   const byModel = new Map();
 
   for (const bucket of buckets) {
-    const remaining = Number(bucket?.remainingFraction);
-    if (!Number.isFinite(remaining)) continue;
+    const remaining = toFiniteNumber(bucket?.remainingFraction);
+    if (remaining === null) continue;
     const clamped = Math.min(1, Math.max(0, remaining));
     const usedPercent = Math.round((1 - clamped) * 1000) / 10;
     const model = String(bucket?.modelId ?? bucket?.model ?? 'Gemini').trim();

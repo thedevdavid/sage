@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fetchStatus as fetchAnthropicStatus, parseAnthropicResultUsd } from '../src/providers/anthropic.js';
 import { fetchStatus as fetchOpenAIStatus } from '../src/providers/openai.js';
 import { fetchAllMonitoringTimeSeries } from '../src/providers/gemini.js';
+import { httpJson } from '../src/http.js';
 import { writePrivateJson } from '../src/util.js';
 
 const CYCLE = {
@@ -148,5 +149,25 @@ describe('writePrivateJson directory permissions', () => {
     } finally {
       await rm(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe('httpJson strict JSON parsing', () => {
+  test('rejects non-empty non-JSON HTTP 200 bodies instead of collapsing to null', async () => {
+    await expect(
+      httpJson('https://example.test/api', {
+        fetchImpl: async () =>
+          new Response('<html><body>Sign in</body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          }),
+      }),
+    ).rejects.toThrow('invalid JSON response (200)');
+
+    expect(
+      await httpJson('https://example.test/empty', {
+        fetchImpl: async () => new Response('', { status: 204 }),
+      }),
+    ).toBeNull();
   });
 });

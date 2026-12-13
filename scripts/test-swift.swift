@@ -37,6 +37,8 @@ struct SageSwiftTests {
         testNumberHelperZeroOneAndBool()
         await testAntigravityNullFractionAndZeroOne()
         testWritePrivateFileDirPermissions()
+        await testGeminiMonitoringNetUsageFailure()
+        testStrictHTTPJSONDecoding()
 
         if failures > 0 {
             fputs("Swift tests: \(passed) passed, \(failures) failed\n", stderr)
@@ -373,5 +375,67 @@ struct SageSwiftTests {
         try? writePrivateFile(Data("{\"ok\":true}".utf8), to: sageDir.appendingPathComponent("config.json"))
         let sagePerms = (try? fm.attributesOfItem(atPath: sageDir.path)[.posixPermissions] as? Int) ?? 0
         check((sagePerms & 0o777) == 0o700, "writePrivateFile must enforce 0700 on .sage dir")
+    }
+
+    static func testGeminiMonitoringNetUsageFailure() async {
+        let start = parseISO8601("2026-11-01T00:00:00Z")!
+        let end = parseISO8601("2026-12-01T00:00:00Z")!
+        let cycle = Cycle(start: start, end: end, daysInCycle: 30, dayOfCycle: 15)
+
+        let result = try? await fetchGeminiMonitoring(
+            projectId: "demo-proj",
+            cycle: cycle,
+            headers: ["Authorization": "Bearer tok"]
+        ) { url, _ in
+            let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "filter" })?.value ?? ""
+            if filter.contains("net_usage") {
+                throw ProviderError.http(403, "monitoring permission denied")
+            }
+            if filter.contains("quota/limit") {
+                return Data("""
+                {
+                  "timeSeries": [{
+                    "metric": {
+                      "labels": {
+                        "quota_metric": "generativelanguage.googleapis.com/generate_content_requests",
+                        "limit_name": "GenerateContentRequestsPerMinutePerProjectPerBaseModel",
+                        "base_model": "gemini-4-hydrogen"
+                      }
+                    },
+                    "points": [{ "value": { "int64Value": "60" } }]
+                  }]
+                }
+                """.utf8)
+            }
+            return Data("{\"timeSeries\": []}".utf8)
+        }
+
+        check(result?.usageAvailable == false, "fetchGeminiMonitoring must mark usageAvailable=false when net_usage fails")
+        check(result?.usageError?.contains("monitoring permission denied") == true, "fetchGeminiMonitoring must surface net_usage error")
+        check(result?.quotas.count == 1, "fetchGeminiMonitoring should preserve quota limits without fabricated usage")
+        check(result?.quotas.first?.usedPercent == nil && result?.quotas.first?.remaining == nil,
+              "fetchGeminiMonitoring must not fabricate 0% used / 100% remaining when net_usage fails")
+    }
+
+    static func testStrictHTTPJSONDecoding() {
+        var threwOnHTML = false
+        do {
+            _ = try decodeHTTPJSON(Data("<html><body>Sign in</body></html>".utf8))
+        } catch {
+            threwOnHTML = true
+        }
+        check(threwOnHTML, "decodeHTTPJSON must throw on non-empty non-JSON HTTP 200 bodies")
+
+        var threwOnArray = false
+        do {
+            _ = try decodeHTTPJSONObject(Data("[1, 2, 3]".utf8))
+        } catch {
+            threwOnArray = true
+        }
+        check(threwOnArray, "decodeHTTPJSONObject must throw when JSON root is not an object")
+
+        let emptyObj = try? decodeHTTPJSONObject(Data())
+        check(emptyObj?.isEmpty == true, "decodeHTTPJSONObject should allow empty response bodies")
     }
 }
