@@ -36,11 +36,23 @@ jobs:
 
       - name: Check tag matches CLI version
         id: version
+        env:
+          GH_TOKEN: ${{ secrets.TAP_TOKEN }}
         run: |
+          set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           packaged=$(node -p "require('./cli/package.json').version")
           if [ "$version" != "$packaged" ]; then
             echo "tag $GITHUB_REF_NAME does not match cli/package.json ($packaged)" >&2
+            exit 1
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "TAP_TOKEN secret is not set" >&2
+            exit 1
+          fi
+          can_push=$(gh api repos/thedevdavid/homebrew-tap --jq '.permissions.push // false' 2>/dev/null || echo false)
+          if [ "$can_push" != "true" ]; then
+            echo "TAP_TOKEN lacks Contents: Read and write permission on thedevdavid/homebrew-tap" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -170,15 +182,12 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          if [ -z "$TAP_TOKEN" ]; then
-            echo "TAP_TOKEN secret is not set" >&2
-            exit 1
-          fi
           tarball="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz"
           tarball_sha=$(curl -fsSL "$tarball" | shasum -a 256 | cut -d' ' -f1)
           zip_sha=$(shasum -a 256 sage.app.zip | cut -d' ' -f1)
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 | tr -d '\n')"
 
-          git clone --depth 1 "https://x-access-token:$TAP_TOKEN@github.com/thedevdavid/homebrew-tap.git" tap
+          git -c "http.https://github.com/.extraheader=$auth_header" clone --depth 1 https://github.com/thedevdavid/homebrew-tap.git tap
           cd tap
           sed -i '' \
             -e "s|^  url \".*\"|  url \"$tarball\"|" \
@@ -193,5 +202,5 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -am "sage $VERSION"
-            git push
+            git -c "http.https://github.com/.extraheader=$auth_header" push origin main
           fi
