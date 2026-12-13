@@ -18,8 +18,11 @@ concurrency:
 jobs:
   release:
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -166,7 +169,11 @@ jobs:
           TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          test -n "$TAP_TOKEN" || { echo "TAP_TOKEN secret is not set" >&2; exit 1; }
+          set -euo pipefail
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "TAP_TOKEN secret is not set" >&2
+            exit 1
+          fi
           tarball="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz"
           tarball_sha=$(curl -fsSL "$tarball" | shasum -a 256 | cut -d' ' -f1)
           zip_sha=$(shasum -a 256 sage.app.zip | cut -d' ' -f1)
