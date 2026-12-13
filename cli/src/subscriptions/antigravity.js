@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { writePrivateJson } from '../util.js';
+import { toFiniteNumber, writePrivateJson } from '../util.js';
 
 export const HOOK_COMMAND = 'sage hook antigravity';
 
@@ -45,17 +45,6 @@ export function formatAntigravityBucketLabel(bucketId) {
     formatted.push(raw.charAt(0).toUpperCase() + raw.slice(1));
   }
   return formatted.join(' ');
-}
-
-function toFiniteNumber(value) {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (!trimmed) return null;
-    const parsed = Number(trimmed);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
 }
 
 function sanitizeQuota(rawQuota) {

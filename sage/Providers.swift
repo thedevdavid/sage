@@ -9,7 +9,7 @@ import Foundation
 
 // MARK: - Typed API response models
 
-nonisolated private struct FlexibleDouble: Decodable, Sendable {
+nonisolated struct FlexibleDouble: Decodable, Sendable {
     let value: Double
 
     init(from decoder: Decoder) throws {
@@ -51,6 +51,17 @@ nonisolated private struct AnthropicCostReportResponse: Decodable, Sendable {
             let amount: FlexibleDouble?
             let cost_usd: FlexibleDouble?
 
+            private enum CodingKeys: String, CodingKey {
+                case amount
+                case cost_usd
+            }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                amount = try? c.decodeIfPresent(FlexibleDouble.self, forKey: .amount)
+                cost_usd = try? c.decodeIfPresent(FlexibleDouble.self, forKey: .cost_usd)
+            }
+
             var usdAmount: Double? {
                 if let cents = amount?.value { return cents / 100.0 }
                 return cost_usd?.value
@@ -77,7 +88,7 @@ nonisolated private struct KimiBalanceResponse: Decodable, Sendable {
     let currency: String?
 }
 
-nonisolated private struct MonitoringTimeSeriesResponse: Decodable, Sendable {
+nonisolated struct MonitoringTimeSeriesResponse: Decodable, Sendable {
     nonisolated struct Series: Decodable, Sendable {
         nonisolated struct Descriptor: Decodable, Sendable {
             let labels: [String: String]?
@@ -348,7 +359,7 @@ nonisolated private func fetchGeminiBigQuerySpend(
     return try parseBigQuerySpend(bqJSON)
 }
 
-nonisolated private func fetchAllMonitoringTimeSeries(
+nonisolated func fetchAllMonitoringTimeSeries(
     projectId: String,
     queryItems: [(String, String)],
     headers: [String: String],

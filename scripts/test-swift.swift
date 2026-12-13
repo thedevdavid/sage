@@ -33,6 +33,9 @@ struct SageSwiftTests {
         testSortWindowsAliasDedup()
         await testAnthropicCostReportCentsAndPagination()
         await testOpenAICostsPagination()
+        await testGCPMonitoringPagination()
+        testNumberHelperZeroOneAndBool()
+        await testAntigravityNullFractionAndZeroOne()
         testWritePrivateFileDirPermissions()
 
         if failures > 0 {
@@ -231,7 +234,7 @@ struct SageSwiftTests {
             return Data("""
             {
               "data": [
-                { "results": [{ "amount": "249.500000" }, { "cost_usd": "3.20" }] }
+                { "results": [{ "amount": "249.500000" }, { "amount": "", "cost_usd": "3.20" }] }
               ],
               "has_more": false,
               "next_page": null
@@ -274,6 +277,82 @@ struct SageSwiftTests {
 
         check(result?.spent == 20.0 && result?.currency == "USD",
               "OpenAI 2-page cost report should sum both pages (got \(String(describing: result)))")
+    }
+
+    static func testGCPMonitoringPagination() async {
+        nonisolated final class Counter: @unchecked Sendable {
+            nonisolated(unsafe) var urls: [URL] = []
+        }
+        let counter = Counter()
+
+        let series = try? await fetchAllMonitoringTimeSeries(
+            projectId: "demo-proj",
+            queryItems: [("filter", "metric.type=\"test\"")],
+            headers: ["Authorization": "Bearer tok"]
+        ) { url, _ in
+            counter.urls.append(url)
+            let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "pageToken" })?.value
+            if token == nil {
+                return Data("""
+                {
+                  "timeSeries": [{ "points": [{ "value": { "int64Value": "100" } }] }],
+                  "nextPageToken": "gcp-page-2"
+                }
+                """.utf8)
+            }
+            return Data("""
+            {
+              "timeSeries": [{ "points": [{ "value": { "int64Value": "250" } }] }]
+            }
+            """.utf8)
+        }
+
+        check(series?.count == 2, "GCP Monitoring pagination should aggregate both pages")
+        check(counter.urls.count == 2, "GCP Monitoring pagination should issue 2 requests")
+        let p2Token = URLComponents(url: counter.urls[1], resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "pageToken" })?.value
+        check(p2Token == "gcp-page-2", "GCP Monitoring page 2 must pass pageToken=gcp-page-2")
+    }
+
+    static func testNumberHelperZeroOneAndBool() {
+        let raw = Data("{\"zero\": 0, \"one\": 1, \"t\": true, \"f\": false, \"n\": null}".utf8)
+        let json = (try? JSONSerialization.jsonObject(with: raw) as? [String: Any]) ?? [:]
+        check(number(json["zero"]) == 0.0, "number() must preserve JSON 0 (not misclassify NSNumber(0) as Bool)")
+        check(number(json["one"]) == 1.0, "number() must preserve JSON 1 (not misclassify NSNumber(1) as Bool)")
+        check(number(json["t"]) == nil, "number() must reject JSON true")
+        check(number(json["f"]) == nil, "number() must reject JSON false")
+        check(number(json["n"]) == nil, "number() must reject JSON null")
+    }
+
+    static func testAntigravityNullFractionAndZeroOne() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sage-agy-swift-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let snapURL = dir.appendingPathComponent("antigravity.json")
+        let snapJSON = """
+        {
+          "planTier": "Pro",
+          "updatedAt": "2026-11-29T12:00:00.000Z",
+          "quota": {
+            "ai-credits": { "remaining_fraction": null, "remaining_amount": 450, "reset_in_seconds": null },
+            "exhausted-5h": { "remaining_fraction": 0 },
+            "fresh-weekly": { "remaining_fraction": 1 }
+          }
+        }
+        """
+        try? Data(snapJSON.utf8).write(to: snapURL)
+        setenv("SAGE_ANTIGRAVITY_SNAPSHOT", snapURL.path, 1)
+        defer { unsetenv("SAGE_ANTIGRAVITY_SNAPSHOT") }
+
+        let status = try? await fetchAntigravitySubscription()
+        let byLabel = Dictionary(uniqueKeysWithValues: (status?.windows ?? []).map { ($0.label, $0) })
+        check(byLabel["AI Credits"]?.usedPercent == nil && byLabel["AI Credits"]?.remaining == 450.0,
+              "Antigravity Swift parser must preserve remaining_amount=450 when remaining_fraction is null")
+        check(byLabel["Exhausted (5h)"]?.usedPercent == 100.0,
+              "Antigravity Swift parser must preserve remaining_fraction=0 as 100% used")
+        check(byLabel["Fresh Weekly"]?.usedPercent == 0.0,
+              "Antigravity Swift parser must preserve remaining_fraction=1 as 0% used")
     }
 
     static func testWritePrivateFileDirPermissions() {

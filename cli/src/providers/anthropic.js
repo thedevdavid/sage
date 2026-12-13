@@ -1,5 +1,5 @@
 import { httpJson } from '../http.js';
-import { sumBuckets } from '../util.js';
+import { sumBuckets, toFiniteNumber } from '../util.js';
 
 const BASE = 'https://api.anthropic.com';
 const VERSION = '2023-06-01';
@@ -7,14 +7,10 @@ const COST_REPORT_LIMIT = 31;
 const MAX_PAGES = 20;
 
 export function parseAnthropicResultUsd(result) {
-  if (result?.amount != null && result.amount !== '' && typeof result.amount !== 'boolean') {
-    const cents = Number(result.amount);
-    if (Number.isFinite(cents)) return cents / 100;
-  }
-  if (result?.cost_usd != null && result.cost_usd !== '' && typeof result.cost_usd !== 'boolean') {
-    const usd = Number(result.cost_usd);
-    if (Number.isFinite(usd)) return usd;
-  }
+  const cents = toFiniteNumber(result?.amount);
+  if (cents !== null) return cents / 100;
+  const usd = toFiniteNumber(result?.cost_usd);
+  if (usd !== null) return usd;
   return 0;
 }
 

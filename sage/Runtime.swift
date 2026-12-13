@@ -115,7 +115,11 @@ nonisolated func homeDir(_ components: String...) -> URL {
 
 nonisolated func number(_ value: Any?) -> Double? {
     guard let value, !(value is NSNull) else { return nil }
-    if let b = value as? Bool { _ = b; return nil }
+    if let num = value as? NSNumber {
+        if CFGetTypeID(num) == CFBooleanGetTypeID() { return nil }
+        let d = num.doubleValue
+        return d.isFinite ? d : nil
+    }
     if let d = value as? Double { return d.isFinite ? d : nil }
     if let i = value as? Int { return Double(i) }
     if let s = value as? String, let d = Double(s.trimmingCharacters(in: .whitespaces)), d.isFinite {

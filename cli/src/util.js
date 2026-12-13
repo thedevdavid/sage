@@ -17,14 +17,27 @@ export function writePrivateJson(filePath, value) {
   renameSync(tmp, filePath);
 }
 
+// Parse a strict finite number, rejecting null, undefined, booleans, arrays,
+// objects, and empty/whitespace-only strings.
+export function toFiniteNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 // Sum numeric values out of time-bucketed cost responses
 // (OpenAI /organization/costs, Anthropic /organizations/cost_report).
 export function sumBuckets(data, pick) {
   let total = 0;
   for (const bucket of data?.data ?? []) {
     for (const result of bucket?.results ?? []) {
-      const value = Number(pick(result));
-      if (Number.isFinite(value)) total += value;
+      const value = toFiniteNumber(pick(result));
+      if (value !== null) total += value;
     }
   }
   return Math.round(total * 100) / 100;

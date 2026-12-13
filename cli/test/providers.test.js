@@ -26,6 +26,9 @@ describe('Anthropic cost_report parsing & pagination', () => {
     expect(parseAnthropicResultUsd({ amount: '0.000000', cost_usd: '99.99' })).toBe(0);
     expect(parseAnthropicResultUsd({ cost_usd: '12.34' })).toBeCloseTo(12.34, 6);
     expect(parseAnthropicResultUsd({ amount: null, cost_usd: '5.5' })).toBeCloseTo(5.5, 6);
+    expect(parseAnthropicResultUsd({ amount: '   ', cost_usd: '5.5' })).toBeCloseTo(5.5, 6);
+    expect(parseAnthropicResultUsd({ amount: [], cost_usd: '5.5' })).toBeCloseTo(5.5, 6);
+    expect(parseAnthropicResultUsd({ amount: false, cost_usd: '5.5' })).toBeCloseTo(5.5, 6);
     expect(parseAnthropicResultUsd({ amount: '', cost_usd: null })).toBe(0);
   });
 
