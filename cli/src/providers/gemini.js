@@ -199,45 +199,69 @@ export function parseMonitoringQuotas(usageData, limitData, requestData) {
   return { requests, quotas };
 }
 
+const MAX_MONITORING_PAGES = 20;
+
 function monitoringUrl(projectId, params) {
   const qs = new URLSearchParams(params);
   return `${MONITORING_BASE}/projects/${encodeURIComponent(projectId)}/timeSeries?${qs.toString()}`;
 }
 
-async function fetchMonitoringSummary(projectId, cycle, headers) {
+export async function fetchAllMonitoringTimeSeries(projectId, params, headers, { fetchImpl = fetch } = {}) {
+  const timeSeries = [];
+  const seenTokens = new Set();
+  let pageToken = null;
+
+  for (let i = 0; i < MAX_MONITORING_PAGES; i++) {
+    const query = pageToken ? { ...params, pageToken } : params;
+    const data = await httpJson(monitoringUrl(projectId, query), { headers, fetchImpl });
+    if (Array.isArray(data?.timeSeries)) {
+      timeSeries.push(...data.timeSeries);
+    }
+    if (typeof data?.nextPageToken !== 'string' || !data.nextPageToken) {
+      break;
+    }
+    if (seenTokens.has(data.nextPageToken)) break;
+    seenTokens.add(data.nextPageToken);
+    pageToken = data.nextPageToken;
+  }
+
+  return { timeSeries };
+}
+
+async function fetchMonitoringSummary(projectId, cycle, headers, { fetchImpl = fetch } = {}) {
   const nowMs = Date.now();
   const cycleEndMs = Math.min(nowMs, new Date(cycle.end).getTime());
   const nowIso = new Date(nowMs).toISOString();
   const tenMinAgoIso = new Date(nowMs - 10 * 60_000).toISOString();
   const oneDayAgoIso = new Date(nowMs - 24 * 3_600_000).toISOString();
 
-  const requestUrl = monitoringUrl(projectId, {
+  const requestParams = {
     filter: `metric.type="serviceruntime.googleapis.com/api/request_count" AND resource.labels.service="${SERVICE_NAME}"`,
     'interval.startTime': cycle.start,
     'interval.endTime': new Date(Math.max(cycleEndMs, new Date(cycle.start).getTime() + 1000)).toISOString(),
     'aggregation.alignmentPeriod': '86400s',
     'aggregation.perSeriesAligner': 'ALIGN_SUM',
     'aggregation.crossSeriesReducer': 'REDUCE_SUM',
-  });
-  const usageUrl = monitoringUrl(projectId, {
+  };
+  const usageParams = {
     filter: `metric.type="serviceruntime.googleapis.com/quota/rate/net_usage" AND resource.type="consumer_quota" AND resource.labels.service="${SERVICE_NAME}"`,
     'interval.startTime': tenMinAgoIso,
     'interval.endTime': nowIso,
     'aggregation.alignmentPeriod': '60s',
     'aggregation.perSeriesAligner': 'ALIGN_MAX',
-  });
-  const limitUrl = monitoringUrl(projectId, {
+  };
+  const limitParams = {
     filter: `metric.type="serviceruntime.googleapis.com/quota/limit" AND resource.type="consumer_quota" AND resource.labels.service="${SERVICE_NAME}"`,
     'interval.startTime': oneDayAgoIso,
     'interval.endTime': nowIso,
     'aggregation.alignmentPeriod': '3600s',
     'aggregation.perSeriesAligner': 'ALIGN_MAX',
-  });
+  };
 
   const [usageData, limitData, requestData] = await Promise.all([
-    httpJson(usageUrl, { headers }).catch(() => null),
-    httpJson(limitUrl, { headers }).catch(() => null),
-    httpJson(requestUrl, { headers }),
+    fetchAllMonitoringTimeSeries(projectId, usageParams, headers, { fetchImpl }).catch(() => null),
+    fetchAllMonitoringTimeSeries(projectId, limitParams, headers, { fetchImpl }).catch(() => null),
+    fetchAllMonitoringTimeSeries(projectId, requestParams, headers, { fetchImpl }),
   ]);
   return parseMonitoringQuotas(usageData, limitData, requestData);
 }

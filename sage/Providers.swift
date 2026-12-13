@@ -27,6 +27,8 @@ nonisolated private struct FlexibleDouble: Decodable, Sendable {
     }
 }
 
+nonisolated private let maxCostReportPages = 20
+
 nonisolated private struct OpenAICostsResponse: Decodable, Sendable {
     nonisolated struct Bucket: Decodable, Sendable {
         nonisolated struct Result: Decodable, Sendable {
@@ -39,16 +41,26 @@ nonisolated private struct OpenAICostsResponse: Decodable, Sendable {
         let results: [Result]?
     }
     let data: [Bucket]?
+    let has_more: Bool?
+    let next_page: String?
 }
 
 nonisolated private struct AnthropicCostReportResponse: Decodable, Sendable {
     nonisolated struct Bucket: Decodable, Sendable {
         nonisolated struct Result: Decodable, Sendable {
+            let amount: FlexibleDouble?
             let cost_usd: FlexibleDouble?
+
+            var usdAmount: Double? {
+                if let cents = amount?.value { return cents / 100.0 }
+                return cost_usd?.value
+            }
         }
         let results: [Result]?
     }
     let data: [Bucket]?
+    let has_more: Bool?
+    let next_page: String?
 }
 
 nonisolated private struct KimiBalanceResponse: Decodable, Sendable {
@@ -83,9 +95,58 @@ nonisolated private struct MonitoringTimeSeriesResponse: Decodable, Sendable {
         let points: [Point]?
     }
     let timeSeries: [Series]?
+    let nextPageToken: String?
 }
 
 // MARK: - OpenAI / Anthropic / Kimi
+
+nonisolated func fetchOpenAICosts(
+    adminKey: String,
+    cycle: Cycle,
+    fetchPage: @Sendable (URL, [String: String]) async throws -> Data = { url, headers in
+        try await httpData(url, headers: headers)
+    }
+) async throws -> (spent: Double, currency: String) {
+    let start = Int(cycle.start.timeIntervalSince1970)
+    let end = Int(cycle.end.timeIntervalSince1970)
+    let headers = ["Authorization": "Bearer \(adminKey)"]
+    var allResults: [OpenAICostsResponse.Bucket.Result] = []
+    var seenPages: Set<String> = []
+    var page: String?
+
+    for _ in 0..<maxCostReportPages {
+        var query = URLComponents()
+        query.scheme = "https"
+        query.host = "api.openai.com"
+        query.path = "/v1/organization/costs"
+        var items = [
+            URLQueryItem(name: "start_time", value: String(start)),
+            URLQueryItem(name: "end_time", value: String(end)),
+            URLQueryItem(name: "bucket_width", value: "1d"),
+            URLQueryItem(name: "limit", value: "31"),
+        ]
+        if let page {
+            items.append(URLQueryItem(name: "page", value: page))
+        }
+        query.queryItems = items
+        guard let url = query.url else {
+            throw ProviderError.message("could not build OpenAI costs URL")
+        }
+        let data = try await fetchPage(url, headers)
+        let response = try JSONDecoder().decode(OpenAICostsResponse.self, from: data)
+        allResults.append(contentsOf: (response.data ?? []).flatMap { $0.results ?? [] })
+        guard response.has_more == true, let nextPage = response.next_page, !nextPage.isEmpty else {
+            break
+        }
+        if !seenPages.insert(nextPage).inserted { break }
+        page = nextPage
+    }
+
+    let total = allResults.compactMap { $0.amount?.value?.value }.reduce(0, +)
+    let spent = (total * 100).rounded() / 100
+    let currency = allResults.compactMap { $0.amount?.currency }.first(where: { !$0.isEmpty }) ?? "USD"
+    return (spent, currency)
+}
 
 nonisolated func fetchOpenAI(_ keys: ProviderKeys, cycle: Cycle) async throws -> ProviderStatus {
     guard keys.apiKey != nil || keys.adminKey != nil else {
@@ -99,18 +160,54 @@ nonisolated func fetchOpenAI(_ keys: ProviderKeys, cycle: Cycle) async throws ->
         return ProviderStatus(ok: true, usageAvailable: false, usage: nil,
                               note: "key valid · admin key needed for spend", error: nil, fetchedAt: nil)
     }
-    let start = Int(cycle.start.timeIntervalSince1970)
-    let end = Int(cycle.end.timeIntervalSince1970)
-    let url = URL(string: "https://api.openai.com/v1/organization/costs?start_time=\(start)&end_time=\(end)&bucket_width=1d&limit=31")!
-    let response = try await httpDecodable(OpenAICostsResponse.self, url: url,
-                                           headers: ["Authorization": "Bearer \(adminKey)"])
-    let results = (response.data ?? []).flatMap { $0.results ?? [] }
-    let total = results.compactMap { $0.amount?.value?.value }.reduce(0, +)
-    let spent = (total * 100).rounded() / 100
-    let currency = results.compactMap { $0.amount?.currency }.first ?? "USD"
+    let result = try await fetchOpenAICosts(adminKey: adminKey, cycle: cycle)
     return ProviderStatus(ok: true, usageAvailable: true,
-                          usage: UsageInfo(spent: spent, currency: currency),
+                          usage: UsageInfo(spent: result.spent, currency: result.currency),
                           note: nil, error: nil, fetchedAt: nil)
+}
+
+nonisolated func fetchAnthropicCostReport(
+    adminKey: String,
+    cycle: Cycle,
+    fetchPage: @Sendable (URL, [String: String]) async throws -> Data = { url, headers in
+        try await httpData(url, headers: headers)
+    }
+) async throws -> Double {
+    let headers = ["x-api-key": adminKey, "anthropic-version": "2023-06-01"]
+    let startingAt = formatISO8601(cycle.start)
+    let endingAt = formatISO8601(cycle.end)
+    var total = 0.0
+    var seenPages: Set<String> = []
+    var page: String?
+
+    for _ in 0..<maxCostReportPages {
+        var query = URLComponents()
+        query.scheme = "https"
+        query.host = "api.anthropic.com"
+        query.path = "/v1/organizations/cost_report"
+        var items = [
+            URLQueryItem(name: "starting_at", value: startingAt),
+            URLQueryItem(name: "ending_at", value: endingAt),
+            URLQueryItem(name: "limit", value: "31"),
+        ]
+        if let page {
+            items.append(URLQueryItem(name: "page", value: page))
+        }
+        query.queryItems = items
+        guard let url = query.url else {
+            throw ProviderError.message("could not build Anthropic cost report URL")
+        }
+        let data = try await fetchPage(url, headers)
+        let response = try JSONDecoder().decode(AnthropicCostReportResponse.self, from: data)
+        total += (response.data ?? []).flatMap { $0.results ?? [] }.compactMap { $0.usdAmount }.reduce(0, +)
+        guard response.has_more == true, let nextPage = response.next_page, !nextPage.isEmpty else {
+            break
+        }
+        if !seenPages.insert(nextPage).inserted { break }
+        page = nextPage
+    }
+
+    return (total * 100).rounded() / 100
 }
 
 nonisolated func fetchAnthropic(_ keys: ProviderKeys, cycle: Cycle) async throws -> ProviderStatus {
@@ -127,20 +224,7 @@ nonisolated func fetchAnthropic(_ keys: ProviderKeys, cycle: Cycle) async throws
         return ProviderStatus(ok: true, usageAvailable: false, usage: nil,
                               note: "key valid · admin key needed for spend", error: nil, fetchedAt: nil)
     }
-    var query = URLComponents()
-    query.scheme = "https"
-    query.host = "api.anthropic.com"
-    query.path = "/v1/organizations/cost_report"
-    query.queryItems = [
-        URLQueryItem(name: "starting_at", value: formatISO8601(cycle.start)),
-        URLQueryItem(name: "ending_at", value: formatISO8601(cycle.end)),
-    ]
-    guard let url = query.url else {
-        throw ProviderError.message("could not build Anthropic cost report URL")
-    }
-    let response = try await httpDecodable(AnthropicCostReportResponse.self, url: url, headers: headers(adminKey))
-    let total = (response.data ?? []).flatMap { $0.results ?? [] }.compactMap { $0.cost_usd?.value }.reduce(0, +)
-    let spent = (total * 100).rounded() / 100
+    let spent = try await fetchAnthropicCostReport(adminKey: adminKey, cycle: cycle)
     return ProviderStatus(ok: true, usageAvailable: true,
                           usage: UsageInfo(spent: spent, currency: "USD"),
                           note: nil, error: nil, fetchedAt: nil)
@@ -264,6 +348,38 @@ nonisolated private func fetchGeminiBigQuerySpend(
     return try parseBigQuerySpend(bqJSON)
 }
 
+nonisolated private func fetchAllMonitoringTimeSeries(
+    projectId: String,
+    queryItems: [(String, String)],
+    headers: [String: String],
+    fetchPage: @Sendable (URL, [String: String]) async throws -> Data = { url, headers in
+        try await httpData(url, headers: headers)
+    }
+) async throws -> [MonitoringTimeSeriesResponse.Series] {
+    let path = "/v3/projects/\(projectId)/timeSeries"
+    var allSeries: [MonitoringTimeSeriesResponse.Series] = []
+    var seenTokens: Set<String> = []
+    var pageToken: String?
+
+    for _ in 0..<maxCostReportPages {
+        var items = queryItems
+        if let pageToken {
+            items.append(("pageToken", pageToken))
+        }
+        let url = try buildGCPURL(host: "monitoring.googleapis.com", path: path, queryItems: items)
+        let data = try await fetchPage(url, headers)
+        let response = try JSONDecoder().decode(MonitoringTimeSeriesResponse.self, from: data)
+        if let series = response.timeSeries {
+            allSeries.append(contentsOf: series)
+        }
+        guard let next = response.nextPageToken, !next.isEmpty else { break }
+        if !seenTokens.insert(next).inserted { break }
+        pageToken = next
+    }
+
+    return allSeries
+}
+
 nonisolated private func fetchGeminiMonitoring(
     projectId: String,
     cycle: Cycle,
@@ -271,36 +387,35 @@ nonisolated private func fetchGeminiMonitoring(
 ) async throws -> (requests: Double?, quotas: [UsageWindow]) {
     let now = Date()
     let end = min(now, cycle.end)
-    let path = "/v3/projects/\(projectId)/timeSeries"
-    let reqURL = try buildGCPURL(host: "monitoring.googleapis.com", path: path, queryItems: [
+    let reqItems: [(String, String)] = [
         ("filter", #"metric.type="serviceruntime.googleapis.com/api/request_count" AND resource.labels.service="generativelanguage.googleapis.com""#),
         ("interval.startTime", formatISO8601(cycle.start)),
         ("interval.endTime", formatISO8601(max(end, cycle.start.addingTimeInterval(1)))),
         ("aggregation.alignmentPeriod", "86400s"),
         ("aggregation.perSeriesAligner", "ALIGN_SUM"),
         ("aggregation.crossSeriesReducer", "REDUCE_SUM"),
-    ])
-    let usageURL = try buildGCPURL(host: "monitoring.googleapis.com", path: path, queryItems: [
+    ]
+    let usageItems: [(String, String)] = [
         ("filter", #"metric.type="serviceruntime.googleapis.com/quota/rate/net_usage" AND resource.type="consumer_quota" AND resource.labels.service="generativelanguage.googleapis.com""#),
         ("interval.startTime", formatISO8601(now.addingTimeInterval(-600))),
         ("interval.endTime", formatISO8601(now)),
         ("aggregation.alignmentPeriod", "60s"),
         ("aggregation.perSeriesAligner", "ALIGN_MAX"),
-    ])
-    let limitURL = try buildGCPURL(host: "monitoring.googleapis.com", path: path, queryItems: [
+    ]
+    let limitItems: [(String, String)] = [
         ("filter", #"metric.type="serviceruntime.googleapis.com/quota/limit" AND resource.type="consumer_quota" AND resource.labels.service="generativelanguage.googleapis.com""#),
         ("interval.startTime", formatISO8601(now.addingTimeInterval(-86_400))),
         ("interval.endTime", formatISO8601(now)),
         ("aggregation.alignmentPeriod", "3600s"),
         ("aggregation.perSeriesAligner", "ALIGN_MAX"),
-    ])
+    ]
 
-    let reqData = try await httpDecodable(MonitoringTimeSeriesResponse.self, url: reqURL, headers: headers)
-    let usageData = try? await httpDecodable(MonitoringTimeSeriesResponse.self, url: usageURL, headers: headers)
-    let limitData = try? await httpDecodable(MonitoringTimeSeriesResponse.self, url: limitURL, headers: headers)
+    let reqSeries = try await fetchAllMonitoringTimeSeries(projectId: projectId, queryItems: reqItems, headers: headers)
+    let usageSeries = (try? await fetchAllMonitoringTimeSeries(projectId: projectId, queryItems: usageItems, headers: headers)) ?? []
+    let limitSeries = (try? await fetchAllMonitoringTimeSeries(projectId: projectId, queryItems: limitItems, headers: headers)) ?? []
 
     var totalReqs: Double?
-    for series in reqData.timeSeries ?? [] {
+    for series in reqSeries {
         for point in series.points ?? [] {
             if let n = point.value?.numeric { totalReqs = (totalReqs ?? 0) + n }
         }
@@ -316,7 +431,7 @@ nonisolated private func fetchGeminiMonitoring(
     }
 
     var usageByKey: [String: Double] = [:]
-    for series in usageData?.timeSeries ?? [] {
+    for series in usageSeries {
         if let maxVal = (series.points ?? []).compactMap({ $0.value?.numeric }).max() {
             let k = seriesKey(series).key
             usageByKey[k] = max(usageByKey[k] ?? 0, maxVal)
@@ -324,7 +439,7 @@ nonisolated private func fetchGeminiMonitoring(
     }
 
     var limitsByKey: [String: (limit: Double, metric: String, limitName: String, model: String)] = [:]
-    for series in limitData?.timeSeries ?? [] {
+    for series in limitSeries {
         guard let maxVal = (series.points ?? []).compactMap({ $0.value?.numeric }).max(),
               maxVal > 0 else { continue }
         let info = seriesKey(series)

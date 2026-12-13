@@ -47,23 +47,37 @@ export function formatAntigravityBucketLabel(bucketId) {
   return formatted.join(' ');
 }
 
+function toFiniteNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 function sanitizeQuota(rawQuota) {
   if (!rawQuota || typeof rawQuota !== 'object' || Array.isArray(rawQuota)) return {};
   const clean = {};
   for (const [id, value] of Object.entries(rawQuota)) {
     if (!value || typeof value !== 'object') continue;
     const entry = {};
-    if (Number.isFinite(Number(value.remaining_fraction))) {
-      entry.remaining_fraction = Number(value.remaining_fraction);
+    const remainingFraction = toFiniteNumber(value.remaining_fraction);
+    if (remainingFraction !== null) {
+      entry.remaining_fraction = remainingFraction;
     }
-    if (Number.isFinite(Number(value.remaining_amount))) {
-      entry.remaining_amount = Number(value.remaining_amount);
+    const remainingAmount = toFiniteNumber(value.remaining_amount);
+    if (remainingAmount !== null) {
+      entry.remaining_amount = remainingAmount;
     }
     if (typeof value.reset_time === 'string' && value.reset_time) {
       entry.reset_time = value.reset_time;
     }
-    if (Number.isFinite(Number(value.reset_in_seconds))) {
-      entry.reset_in_seconds = Number(value.reset_in_seconds);
+    const resetInSeconds = toFiniteNumber(value.reset_in_seconds);
+    if (resetInSeconds !== null) {
+      entry.reset_in_seconds = resetInSeconds;
     }
     if (value.disabled === true) {
       entry.disabled = true;
@@ -164,14 +178,14 @@ export function parseAntigravitySnapshot(snapshot) {
     if (!entry || typeof entry !== 'object' || entry.disabled === true) continue;
 
     let resetsAt = typeof entry.reset_time === 'string' && entry.reset_time ? entry.reset_time : null;
-    if (!resetsAt && Number.isFinite(Number(entry.reset_in_seconds)) && Number.isFinite(updatedMs)) {
-      const secs = Number(entry.reset_in_seconds);
-      if (secs > 0) resetsAt = new Date(updatedMs + secs * 1000).toISOString();
+    const resetInSeconds = toFiniteNumber(entry.reset_in_seconds);
+    if (!resetsAt && resetInSeconds !== null && Number.isFinite(updatedMs)) {
+      if (resetInSeconds > 0) resetsAt = new Date(updatedMs + resetInSeconds * 1000).toISOString();
     }
 
     const label = formatAntigravityBucketLabel(bucketId);
-    const frac = Number(entry.remaining_fraction);
-    if (Number.isFinite(frac)) {
+    const frac = toFiniteNumber(entry.remaining_fraction);
+    if (frac !== null) {
       const clamped = Math.min(1, Math.max(0, frac));
       windows.push({
         label,
@@ -181,8 +195,8 @@ export function parseAntigravitySnapshot(snapshot) {
       continue;
     }
 
-    const amount = Number(entry.remaining_amount);
-    if (Number.isFinite(amount)) {
+    const amount = toFiniteNumber(entry.remaining_amount);
+    if (amount !== null) {
       windows.push({
         label,
         usedPercent: null,

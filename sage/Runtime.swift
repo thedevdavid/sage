@@ -81,13 +81,17 @@ nonisolated func formEncoded(_ pairs: [(String, String)]) -> Data {
     return Data(body.utf8)
 }
 
-/// Writes sensitive JSON files atomically with `0700` parent dir and `0600`
-/// permissions from creation time (no umask-readable intermediate window).
+/// Writes sensitive JSON files atomically with `0600` file permissions from
+/// creation time. Only enforces `0700` on newly created parent directories or
+/// `.sage` directories (never mutating shared dirs like `/tmp` or `$HOME`).
 nonisolated func writePrivateFile(_ data: Data, to url: URL) throws {
     let dir = url.deletingLastPathComponent()
     let fm = FileManager.default
+    let existed = fm.fileExists(atPath: dir.path)
     try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+    if !existed || dir.lastPathComponent == ".sage" {
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+    }
     let tempURL = dir.appendingPathComponent(".\(url.lastPathComponent).tmp.\(ProcessInfo.processInfo.processIdentifier).\(UUID().uuidString)")
     guard fm.createFile(atPath: tempURL.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
         throw ProviderError.message("failed to write \(url.lastPathComponent)")

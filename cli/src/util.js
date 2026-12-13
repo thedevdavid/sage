@@ -1,12 +1,16 @@
 // Shared helpers for provider fetchers and private local persistence.
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
 
-// Atomically write sensitive JSON with 0700 parent dir and 0600 file permissions.
+// Atomically write sensitive JSON with 0600 file permissions. Only chmod parent
+// directories we just created or ~/.sage itself — never mutate /tmp or $HOME.
 export function writePrivateJson(filePath, value) {
   const dir = dirname(filePath);
+  const existed = existsSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
+  if (!existed || basename(dir) === '.sage') {
+    chmodSync(dir, 0o700);
+  }
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   chmodSync(tmp, 0o600);

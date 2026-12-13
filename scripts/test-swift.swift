@@ -22,7 +22,7 @@ private func check(_ condition: Bool, _ message: String, file: StaticString = #f
 
 @main
 struct SageSwiftTests {
-    static func main() {
+    static func main() async {
         testCacheErrorIsolation()
         testNSNullSafetyInClaudeCredits()
         testBigQueryStrictParsing()
@@ -31,6 +31,9 @@ struct SageSwiftTests {
         testProviderAutoDiscoveryPrecedence()
         testProviderKeysAdminAndModeSwitch()
         testSortWindowsAliasDedup()
+        await testAnthropicCostReportCentsAndPagination()
+        await testOpenAICostsPagination()
+        testWritePrivateFileDirPermissions()
 
         if failures > 0 {
             fputs("Swift tests: \(passed) passed, \(failures) failed\n", stderr)
@@ -198,5 +201,98 @@ struct SageSwiftTests {
         ])
         check(sorted.map(\.label) == ["Weekly (all models)", "Session (5h)"],
               "sortWindows must deduplicate aliases and put Weekly before Session")
+    }
+
+    static func testAnthropicCostReportCentsAndPagination() async {
+        let start = parseISO8601("2026-11-01T00:00:00Z")!
+        let end = parseISO8601("2026-12-01T00:00:00Z")!
+        let cycle = Cycle(start: start, end: end, daysInCycle: 30, dayOfCycle: 15)
+
+        nonisolated final class Counter: @unchecked Sendable {
+            nonisolated(unsafe) var urls: [URL] = []
+        }
+        let counter = Counter()
+
+        let spent = try? await fetchAnthropicCostReport(adminKey: "sk-ant-admin-test", cycle: cycle) { url, _ in
+            counter.urls.append(url)
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let page = comps?.queryItems?.first(where: { $0.name == "page" })?.value
+            if page == nil {
+                return Data("""
+                {
+                  "data": [
+                    { "results": [{ "amount": "41280.000000" }, { "amount": "150.500000" }] }
+                  ],
+                  "has_more": true,
+                  "next_page": "cursor_page_2"
+                }
+                """.utf8)
+            }
+            return Data("""
+            {
+              "data": [
+                { "results": [{ "amount": "249.500000" }, { "cost_usd": "3.20" }] }
+              ],
+              "has_more": false,
+              "next_page": null
+            }
+            """.utf8)
+        }
+
+        check(spent == 420.0, "Anthropic 2-page cost report should convert cents amount to USD and support cost_usd fallback (got \(String(describing: spent)))")
+        check(counter.urls.count == 2, "Anthropic cost report should follow 2 pages")
+        let firstItems = URLComponents(url: counter.urls[0], resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let secondItems = URLComponents(url: counter.urls[1], resolvingAgainstBaseURL: false)?.queryItems ?? []
+        check(firstItems.first(where: { $0.name == "limit" })?.value == "31", "Anthropic cost report must pass limit=31")
+        check(secondItems.first(where: { $0.name == "page" })?.value == "cursor_page_2", "Anthropic page 2 must pass page=cursor_page_2")
+    }
+
+    static func testOpenAICostsPagination() async {
+        let start = parseISO8601("2026-11-01T00:00:00Z")!
+        let end = parseISO8601("2026-12-01T00:00:00Z")!
+        let cycle = Cycle(start: start, end: end, daysInCycle: 30, dayOfCycle: 15)
+
+        let result = try? await fetchOpenAICosts(adminKey: "sk-admin-test", cycle: cycle) { url, _ in
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let page = comps?.queryItems?.first(where: { $0.name == "page" })?.value
+            if page == nil {
+                return Data("""
+                {
+                  "data": [{ "results": [{ "amount": { "value": 12.345, "currency": "USD" } }] }],
+                  "has_more": true,
+                  "next_page": "oai_page_2"
+                }
+                """.utf8)
+            }
+            return Data("""
+            {
+              "data": [{ "results": [{ "amount": { "value": 7.655, "currency": "USD" } }] }],
+              "has_more": false
+            }
+            """.utf8)
+        }
+
+        check(result?.spent == 20.0 && result?.currency == "USD",
+              "OpenAI 2-page cost report should sum both pages (got \(String(describing: result)))")
+    }
+
+    static func testWritePrivateFileDirPermissions() {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("sage-priv-swift-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+
+        let shared = base.appendingPathComponent("shared")
+        try? fm.createDirectory(at: shared, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shared.path)
+        try? writePrivateFile(Data("{\"ok\":true}".utf8), to: shared.appendingPathComponent("out.json"))
+        let sharedPerms = (try? fm.attributesOfItem(atPath: shared.path)[.posixPermissions] as? Int) ?? 0
+        check((sharedPerms & 0o777) == 0o755, "writePrivateFile must not mutate pre-existing non-.sage dir permissions")
+
+        let sageDir = base.appendingPathComponent(".sage")
+        try? fm.createDirectory(at: sageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sageDir.path)
+        try? writePrivateFile(Data("{\"ok\":true}".utf8), to: sageDir.appendingPathComponent("config.json"))
+        let sagePerms = (try? fm.attributesOfItem(atPath: sageDir.path)[.posixPermissions] as? Int) ?? 0
+        check((sagePerms & 0o777) == 0o700, "writePrivateFile must enforce 0700 on .sage dir")
     }
 }

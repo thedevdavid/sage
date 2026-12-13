@@ -84,6 +84,58 @@ describe('Antigravity statusLine hook & subscription', () => {
     ]);
   });
 
+  test('does not coerce null/empty/boolean remaining_fraction into 0 (100% used) when remaining_amount is present', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sage-agy-null-'));
+    try {
+      const recorded = recordAntigravitySnapshot(
+        {
+          plan_tier: 'Pro',
+          quota: {
+            'ai-credits': {
+              remaining_fraction: null,
+              remaining_amount: 450,
+              reset_in_seconds: null,
+            },
+            'rate-empty': {
+              remaining_fraction: '',
+              remaining_amount: 120,
+              reset_in_seconds: false,
+            },
+          },
+        },
+        { home: dir, env: {}, now: () => '2026-11-29T12:00:00.000Z' },
+      );
+
+      expect(recorded.quota['ai-credits']).toEqual({ remaining_amount: 450 });
+      expect(recorded.quota['rate-empty']).toEqual({ remaining_amount: 120 });
+
+      // Also verify parseAntigravitySnapshot directly against raw null/empty/boolean fields.
+      const parsed = parseAntigravitySnapshot({
+        planTier: 'Pro',
+        updatedAt: '2026-11-29T12:00:00.000Z',
+        quota: {
+          'ai-credits': {
+            remaining_fraction: null,
+            remaining_amount: 450,
+            reset_in_seconds: null,
+          },
+        },
+      });
+      expect(parsed.windows).toEqual([
+        {
+          label: 'AI Credits',
+          usedPercent: null,
+          resetsAt: null,
+          category: 'rate',
+          remaining: 450,
+          unit: 'remaining',
+        },
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('installs statusLine into settings.json without clobbering other keys or custom hooks unless forced', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'sage-agy-settings-'));
     const settingsFile = join(dir, 'settings.json');
