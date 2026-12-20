@@ -6,8 +6,9 @@ xcuserdata/
 build/
 build-release/
 
-# Node
+# Node / site build
 node_modules/
+site/dist/
 
 # copied into cli/ at publish time from the repo root
 cli/README.md

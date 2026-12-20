@@ -1,0 +1,78 @@
+@import "tailwindcss";
+@source "../index.html";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-border: var(--border);
+  --color-claude: var(--claude);
+  --color-codex: var(--codex);
+  --color-gemini: var(--gemini);
+  --color-kimi: var(--kimi);
+  --color-cursor: var(--cursor);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+}
+
+:root {
+  --background: #f7f8f5;
+  --foreground: #1c241c;
+  --card: #ffffff;
+  --muted: #ecefeb;
+  --muted-foreground: #5d6f60;
+  --primary: #2f8f57;
+  --primary-foreground: #f7f8f5;
+  --border: #dce4db;
+  --claude: #c2572f;
+  --codex: #0c7f63;
+  --gemini: #1a73e8;
+  --kimi: #4a4ad0;
+  --cursor: #555555;
+  --ok: #2f8f57;
+  --warn: #a8770e;
+  --bad: #c9403f;
+}
+
+.dark {
+  --background: #0d100d;
+  --foreground: #e6ede4;
+  --card: #151a15;
+  --muted: #1c241c;
+  --muted-foreground: #8fa392;
+  --primary: #7fc98f;
+  --primary-foreground: #0d100d;
+  --border: #243026;
+  --claude: #d97757;
+  --codex: #10a37f;
+  --gemini: #669df6;
+  --kimi: #6b6bff;
+  --cursor: #d8d8d8;
+  --ok: #7fc98f;
+  --warn: #e5c07b;
+  --bad: #e06c75;
+}
+
+@layer base {
+  body {
+    transition: background 0.2s ease, color 0.2s ease;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+.icon {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: -0.125em;
+}

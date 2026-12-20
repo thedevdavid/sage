@@ -9,6 +9,7 @@ node -e '
 const fs = require("node:fs");
 const files = [
   "cli/package.json",
+  "site/package.json",
   "sage/Assets.xcassets/Contents.json",
   "sage/Assets.xcassets/AccentColor.colorset/Contents.json",
   "sage/Assets.xcassets/AppIcon.appiconset/Contents.json",
