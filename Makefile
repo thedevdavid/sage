@@ -12,8 +12,9 @@ app: ## build and launch the macOS menu bar app
 	xcodebuild -project sage.xcodeproj -scheme sage -destination 'platform=macOS' -derivedDataPath $(DERIVED) build
 	open $(DERIVED)/Build/Products/Debug/sage.app
 
-site: ## serve the website at http://localhost:8080
-	python3 -m http.server 8080 -d site
+site: ## build and serve the website at http://localhost:8080
+	cd site && bun install --frozen-lockfile && bun run build
+	python3 -m http.server 8080 -d site/dist
 
 skill: ## install the agent skill into this project (./.agents/skills/sage)
 	$(CLI) skill install --project

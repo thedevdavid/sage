@@ -1,0 +1,12 @@
+{
+  "name": "sage-site",
+  "private": true,
+  "scripts": {
+    "build": "rm -rf dist && mkdir -p dist && cp index.html dist/ && cp -R assets dist/assets && tailwindcss -i ./src/styles.css -o ./dist/styles.css --minify",
+    "watch": "mkdir -p dist && cp index.html dist/ && cp -R assets dist/assets && tailwindcss -i ./src/styles.css -o ./dist/styles.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}

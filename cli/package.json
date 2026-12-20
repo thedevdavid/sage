@@ -7,7 +7,7 @@
     "sage": "bin/sage.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "files": [
     "bin",

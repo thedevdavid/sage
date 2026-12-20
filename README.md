@@ -13,7 +13,7 @@ Four pieces, one shared local store (the website is just this product's page):
 
 | Piece | What it is |
 | --- | --- |
-| **CLI** (`cli/`) | Zero-dependency CLI (Bun or Node ≥ 18), on npm and Homebrew |
+| **CLI** (`cli/`) | Zero-dependency CLI (Bun or Node ≥ 22), on npm and Homebrew |
 | **macOS app** (`sage/`) | Menu bar app, on Homebrew and GitHub releases |
 | **Agent skill** (`skills/sage/`) | Teaches coding agents to answer usage questions via the CLI |
 | **Website** (`site/`) | This product's single-page static site |
@@ -187,13 +187,14 @@ without ever reading your keys.
 
 - Checks: `make check` runs JSON/syntax validation, CLI tests, Swift unit tests,
   Homebrew packaging layout checks, and `xcodebuild`.
-- CLI: `bun cli/bin/sage.js --help` (Bun or Node ≥ 18, no dependencies, no build step).
+- CLI: `bun cli/bin/sage.js --help` (Bun or Node ≥ 22, no dependencies, no build step).
 - App: `xcodebuild -project sage.xcodeproj -scheme sage -destination 'platform=macOS' build`
   (macOS 26+, Xcode 26+). The project is kept at object format 77 (Xcode 16+)
   so hosted CI runners can build it. If Xcode offers to upgrade the project
   format, decline — a newer format makes the release workflow fail to open the
   project.
-- Site: `python3 -m http.server 8080 -d site` — one static `index.html`, no build step.
+- Site: `make site` builds `site/src/styles.css` with Tailwind CSS v4 into
+  `site/dist/` and serves it at `http://localhost:8080`.
 - Screenshots: `scripts/build-capture-window.sh` once, then
   `build/capture-window.app/Contents/MacOS/capture-window out.png --app-name sage`
   captures the menu bar popover programmatically (ScreenCaptureKit; it opens the
