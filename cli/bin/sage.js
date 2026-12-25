@@ -17,6 +17,7 @@ import {
   cleanLabel,
   dim,
   formatUsage,
+  formatUsageWarning,
   printJson,
   printRateLimitRows,
   printStatus,
@@ -254,6 +255,8 @@ const COMMANDS = {
       cache.api[name] = status;
       saveCache(cache);
       console.log(`${name} added · ${formatUsage(status)}`);
+      const warning = formatUsageWarning(status);
+      if (warning) console.log(dim(`note: ${warning}`));
     } catch (err) {
       console.log(`${name} saved, but validation failed: ${err.message}`);
       console.log('The configuration is stored; `sage status` will retry.');

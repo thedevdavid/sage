@@ -442,6 +442,44 @@ struct SageSwiftTests {
         check(result?.usageError == nil, "fetchGeminiMonitoring should leave usageError nil when net_usage succeeds")
         check(result?.limitError?.contains("quota limit permission denied") == true, "fetchGeminiMonitoring must surface quota/limit error")
         check(result?.quotas.isEmpty == true, "fetchGeminiMonitoring should return empty quotas when quota/limit fails")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sage-warn-swift-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SageStore(directory: dir, autoLoad: false)
+        store.recordResult(for: .gemini, result: .success(ProviderStatus(
+            ok: true,
+            usageAvailable: false,
+            usage: UsageInfo(requests: 1220),
+            quotas: [],
+            note: "quota limits unavailable: 403: quota limit permission denied",
+            error: nil,
+            fetchedAt: nil)))
+        check(store.usageText(for: .gemini) == "1,220 reqs this cycle",
+              "usageText should keep showing request count when requests succeeded")
+        check(store.usageWarning(for: .gemini)?.contains("quota limits unavailable:") == true,
+              "usageWarning must surface quota error note when usage metrics are present and usageAvailable=false")
+
+        store.recordResult(for: .gemini, result: .success(ProviderStatus(
+            ok: true,
+            usageAvailable: true,
+            usage: UsageInfo(requests: 1220),
+            quotas: [],
+            note: "Cloud Monitoring quotas/requests",
+            error: nil,
+            fetchedAt: nil)))
+        check(store.usageWarning(for: .gemini) == nil,
+              "usageWarning must be nil when usageAvailable=true")
+
+        store.recordResult(for: .gemini, result: .success(ProviderStatus(
+            ok: true,
+            usageAvailable: false,
+            usage: nil,
+            quotas: [],
+            note: "quota limits unavailable: 403",
+            error: nil,
+            fetchedAt: nil)))
+        check(store.usageWarning(for: .gemini) == nil,
+              "usageWarning must be nil when usage is nil (usageText already renders note)")
     }
 
     static func testStrictHTTPJSONDecoding() {

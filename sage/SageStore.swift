@@ -329,6 +329,20 @@ final class SageStore {
         return "no usage data"
     }
 
+    func usageWarning(for provider: ApiProvider) -> String? {
+        guard let status = statuses[provider],
+              status.ok,
+              status.error == nil,
+              status.usageAvailable == false,
+              let note = status.note,
+              !note.isEmpty
+        else { return nil }
+        let renderedUsageMetrics = status.usage?.spent != nil
+            || status.usage?.balance != nil
+            || status.usage?.requests != nil
+        return renderedUsageMetrics ? note : nil
+    }
+
     func isStale(_ provider: ApiProvider) -> Bool {
         statuses[provider]?.stale == true
     }

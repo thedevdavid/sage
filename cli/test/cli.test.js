@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { parseFlags } from '../bin/sage.js';
-import { formatReset, formatUsage, formatUsageWindowRow } from '../src/format.js';
+import { formatReset, formatUsage, formatUsageWarning, formatUsageWindowRow, printStatus } from '../src/format.js';
 
 describe('CLI flag parsing & formatting invariants', () => {
   test('parses boolean flags without swallowing positionals and rejects missing flag values', () => {
@@ -52,5 +52,40 @@ describe('CLI flag parsing & formatting invariants', () => {
     }, 12);
     expect(line).toContain('42/100 requests');
     expect(line).not.toContain('% left');
+  });
+
+  test('surfaces quota unavailability warning in status output even when requests or spend are present', () => {
+    const degraded = {
+      ok: true,
+      usageAvailable: false,
+      usage: { requests: 1220 },
+      quotas: [],
+      note: 'quota limits unavailable: HTTP 403: quota limit permission denied',
+    };
+    expect(formatUsage(degraded)).toBe('1,220 reqs this cycle');
+    expect(formatUsageWarning(degraded)).toBe(degraded.note);
+
+    // Do not duplicate note when usage is null (formatUsage already prints note),
+    // and do not emit warnings on healthy statuses.
+    expect(formatUsageWarning({ ...degraded, usage: null })).toBeNull();
+    expect(formatUsageWarning({ ...degraded, usageAvailable: true })).toBeNull();
+
+    const lines = [];
+    const origLog = console.log;
+    console.log = (...args) => lines.push(args.join(' '));
+    try {
+      printStatus({
+        cycle: { dayOfCycle: 15, daysInCycle: 30, daysLeft: 15, endDate: '2026-12-01', end: '2026-12-01T00:00:00Z' },
+        api: { gemini: degraded },
+        subscriptions: {},
+        configured: ['gemini'],
+        detected: [],
+      });
+    } finally {
+      console.log = origLog;
+    }
+    const output = lines.join('\n');
+    expect(output).toContain('1,220 reqs this cycle');
+    expect(output).toContain('quota limits unavailable: HTTP 403: quota limit permission denied');
   });
 });

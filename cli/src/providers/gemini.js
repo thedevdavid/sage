@@ -180,7 +180,13 @@ export function parseMonitoringQuotas(
     }
   }
 
-  const usageAvailable = usageData !== null && usageData !== undefined && !usageError && !limitError;
+  const usageAvailable =
+    usageData !== null &&
+    usageData !== undefined &&
+    limitData !== null &&
+    limitData !== undefined &&
+    !usageError &&
+    !limitError;
   const quotas = [];
   for (const [key, entry] of limitsByKey) {
     const label = formatQuotaLabel(entry.metricName, entry.limitName, entry.model);
@@ -283,11 +289,11 @@ export async function fetchMonitoringSummary(projectId, cycle, headers, { fetchI
   let limitError = null;
   const [usageData, limitData, requestData] = await Promise.all([
     fetchAllMonitoringTimeSeries(projectId, usageParams, headers, { fetchImpl }).catch((err) => {
-      usageError = err?.message || String(err);
+      usageError = err?.message || String(err || 'unknown error');
       return null;
     }),
     fetchAllMonitoringTimeSeries(projectId, limitParams, headers, { fetchImpl }).catch((err) => {
-      limitError = err?.message || String(err);
+      limitError = err?.message || String(err || 'unknown error');
       return null;
     }),
     fetchAllMonitoringTimeSeries(projectId, requestParams, headers, { fetchImpl }),

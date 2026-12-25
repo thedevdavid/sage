@@ -130,6 +130,12 @@ struct ContentView: View {
             Text(store.usageText(for: provider))
                 .font(.caption)
                 .foregroundStyle(store.hasError(provider) ? .orange : .secondary)
+            if let warning = store.usageWarning(for: provider) {
+                Text(warning)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !quotas.isEmpty {
                 ForEach(Array(quotas.enumerated()), id: \.offset) { _, window in
                     rateWindowRow(window)

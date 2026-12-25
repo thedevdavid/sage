@@ -252,6 +252,12 @@ describe('Gemini API provider', () => {
     ]);
   });
 
+  test('marks usageAvailable=false when parseMonitoringQuotas receives null limitData', () => {
+    const monitoring = parseMonitoringQuotas({ timeSeries: [] }, null, { timeSeries: [] });
+    expect(monitoring.usageAvailable).toBe(false);
+    expect(monitoring.quotas).toEqual([]);
+  });
+
   test('surfaces quota/limit fetch errors instead of returning silent empty quotas', async () => {
     const mockFetch = async (url) => {
       const filter = new URL(String(url)).searchParams.get('filter') ?? '';
@@ -280,10 +286,15 @@ describe('Gemini API provider', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
-      return new Response(JSON.stringify({ timeSeries: [] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({
+          timeSeries: [{ points: [{ value: { int64Value: '1220' } }] }],
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        },
+      );
     };
 
     const summary = await fetchMonitoringSummary(
@@ -293,6 +304,7 @@ describe('Gemini API provider', () => {
       { fetchImpl: mockFetch },
     );
 
+    expect(summary.requests).toBe(1220);
     expect(summary.usageAvailable).toBe(false);
     expect(summary.usageError).toBeNull();
     expect(summary.limitError).toContain('quota limit permission denied');
@@ -308,6 +320,7 @@ describe('Gemini API provider', () => {
     );
 
     expect(status.ok).toBe(true);
+    expect(status.usage).toEqual({ requests: 1220 });
     expect(status.usageAvailable).toBe(false);
     expect(status.quotas).toEqual([]);
     expect(status.note).toContain('quota limits unavailable:');

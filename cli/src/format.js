@@ -39,6 +39,15 @@ export function formatUsage(status) {
   return status.note ?? 'no usage data';
 }
 
+export function formatUsageWarning(status) {
+  if (!status || !status.ok || status.error || status.usageAvailable !== false || !status.note) {
+    return null;
+  }
+  const u = status.usage;
+  const renderedUsageMetrics = Boolean(u && (u.spent != null || u.balance != null || u.requests != null));
+  return renderedUsageMetrics ? status.note : null;
+}
+
 export function formatReset(resetsAt, nowMs = Date.now()) {
   if (!resetsAt) return '';
   const date = new Date(resetsAt);
@@ -176,6 +185,10 @@ export function printStatus({ cycle, api, subscriptions, configured, detected })
     for (const name of configured) {
       const status = api[name];
       console.log(`  ${name.padEnd(10)} ${formatUsage(status)}${staleTag(status)}`);
+      const warning = formatUsageWarning(status);
+      if (warning) {
+        console.log(`  ${''.padEnd(10)} ${paint('yellow', warning)}`);
+      }
       if ((!status?.error || status?.stale) && status?.quotas?.length) {
         printRateLimitRows(status.quotas.slice(0, 5), labelWidth);
       }

@@ -439,7 +439,7 @@ nonisolated func fetchGeminiMonitoring(
     } catch {
         limitError = error.localizedDescription
     }
-    let usageAvailable = usageSeries != nil && usageError == nil && limitError == nil
+    let usageAvailable = usageSeries != nil && limitSeries != nil && usageError == nil && limitError == nil
 
     var totalReqs: Double?
     for series in reqSeries {
