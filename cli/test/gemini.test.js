@@ -13,6 +13,7 @@ import { discoverProviders } from '../src/providers/index.js';
 import {
   buildBigQuerySpendRequest,
   fetchMonitoringSummary,
+  fetchStatus,
   parseBigQuerySpend,
   parseMonitoringQuotas,
   validateBillingTable,
@@ -238,6 +239,7 @@ describe('Gemini API provider', () => {
 
     expect(summary.usageAvailable).toBe(false);
     expect(summary.usageError).toContain('monitoring permission denied');
+    expect(summary.limitError).toBeNull();
     expect(summary.quotas).toEqual([
       {
         label: 'gemini-4-hydrogen (RPM)',
@@ -248,6 +250,104 @@ describe('Gemini API provider', () => {
         unit: 'RPM',
       },
     ]);
+  });
+
+  test('surfaces quota/limit fetch errors instead of returning silent empty quotas', async () => {
+    const mockFetch = async (url) => {
+      const filter = new URL(String(url)).searchParams.get('filter') ?? '';
+      if (filter.includes('quota/limit')) {
+        return new Response(JSON.stringify({ error: { message: 'quota limit permission denied' } }), {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (filter.includes('net_usage')) {
+        return new Response(
+          JSON.stringify({
+            timeSeries: [
+              {
+                metric: {
+                  labels: {
+                    quota_metric: 'generativelanguage.googleapis.com/generate_content_requests',
+                    limit_name: 'GenerateContentRequestsPerMinutePerProjectPerBaseModel',
+                    base_model: 'gemini-4-hydrogen',
+                  },
+                },
+                points: [{ value: { int64Value: '15' } }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ timeSeries: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const summary = await fetchMonitoringSummary(
+      'demo-proj',
+      CYCLE,
+      { Authorization: 'Bearer tok' },
+      { fetchImpl: mockFetch },
+    );
+
+    expect(summary.usageAvailable).toBe(false);
+    expect(summary.usageError).toBeNull();
+    expect(summary.limitError).toContain('quota limit permission denied');
+    expect(summary.quotas).toEqual([]);
+
+    const status = await fetchStatus(
+      { projectId: 'demo-proj', useAdc: true },
+      CYCLE,
+      {
+        fetchImpl: mockFetch,
+        getAccessToken: async () => ({ accessToken: 'tok', projectId: 'demo-proj' }),
+      },
+    );
+
+    expect(status.ok).toBe(true);
+    expect(status.usageAvailable).toBe(false);
+    expect(status.quotas).toEqual([]);
+    expect(status.note).toContain('quota limits unavailable:');
+    expect(status.note).toContain('quota limit permission denied');
+  });
+
+  test('surfaces both usageError and limitError when both quota fetches fail', async () => {
+    const status = await fetchStatus(
+      { projectId: 'demo-proj', useAdc: true },
+      CYCLE,
+      {
+        fetchImpl: async (url) => {
+          const filter = new URL(String(url)).searchParams.get('filter') ?? '';
+          if (filter.includes('net_usage')) {
+            return new Response(JSON.stringify({ error: { message: 'net_usage denied' } }), {
+              status: 403,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          if (filter.includes('quota/limit')) {
+            return new Response(JSON.stringify({ error: { message: 'quota/limit denied' } }), {
+              status: 403,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response(JSON.stringify({ timeSeries: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+        getAccessToken: async () => ({ accessToken: 'tok', projectId: 'demo-proj' }),
+      },
+    );
+
+    expect(status.usageAvailable).toBe(false);
+    expect(status.quotas).toEqual([]);
+    expect(status.note).toContain('quota usage unavailable:');
+    expect(status.note).toContain('net_usage denied');
+    expect(status.note).toContain('quota limits unavailable:');
+    expect(status.note).toContain('quota/limit denied');
   });
 });
 

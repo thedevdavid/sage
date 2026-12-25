@@ -140,7 +140,12 @@ function formatQuotaLabel(metricName, limitName, model) {
   return `${base} (${unit})`;
 }
 
-export function parseMonitoringQuotas(usageData, limitData, requestData, { usageError = null } = {}) {
+export function parseMonitoringQuotas(
+  usageData,
+  limitData,
+  requestData,
+  { usageError = null, limitError = null } = {},
+) {
   let requests = null;
   for (const series of requestData?.timeSeries ?? []) {
     for (const point of series?.points ?? []) {
@@ -175,7 +180,7 @@ export function parseMonitoringQuotas(usageData, limitData, requestData, { usage
     }
   }
 
-  const usageAvailable = usageData !== null && usageData !== undefined && !usageError;
+  const usageAvailable = usageData !== null && usageData !== undefined && !usageError && !limitError;
   const quotas = [];
   for (const [key, entry] of limitsByKey) {
     const label = formatQuotaLabel(entry.metricName, entry.limitName, entry.model);
@@ -212,7 +217,7 @@ export function parseMonitoringQuotas(usageData, limitData, requestData, { usage
     return a.label.localeCompare(b.label);
   });
 
-  return { requests, quotas, usageAvailable, usageError };
+  return { requests, quotas, usageAvailable, usageError, limitError };
 }
 
 const MAX_MONITORING_PAGES = 20;
@@ -275,25 +280,34 @@ export async function fetchMonitoringSummary(projectId, cycle, headers, { fetchI
   };
 
   let usageError = null;
+  let limitError = null;
   const [usageData, limitData, requestData] = await Promise.all([
     fetchAllMonitoringTimeSeries(projectId, usageParams, headers, { fetchImpl }).catch((err) => {
       usageError = err?.message || String(err);
       return null;
     }),
-    fetchAllMonitoringTimeSeries(projectId, limitParams, headers, { fetchImpl }).catch(() => null),
+    fetchAllMonitoringTimeSeries(projectId, limitParams, headers, { fetchImpl }).catch((err) => {
+      limitError = err?.message || String(err);
+      return null;
+    }),
     fetchAllMonitoringTimeSeries(projectId, requestParams, headers, { fetchImpl }),
   ]);
-  return parseMonitoringQuotas(usageData, limitData, requestData, { usageError });
+  return parseMonitoringQuotas(usageData, limitData, requestData, { usageError, limitError });
 }
 
 // Google Gemini API keys validate via /v1/models (x-goog-api-key header) but
 // expose no spend or guaranteed rate-limit headers. Authoritative cycle spend
 // comes from GCP Cloud Billing BigQuery export, and project-level RPM/TPM/RPD
 // quotas & request counts come from Cloud Monitoring via ADC or a service account.
-export async function fetchStatus({ apiKey, projectId, billingTable, serviceAccountPath, useAdc }, cycle) {
+export async function fetchStatus(
+  { apiKey, projectId, billingTable, serviceAccountPath, useAdc },
+  cycle,
+  { fetchImpl = fetch, getAccessToken = getGoogleAccessToken } = {},
+) {
   if (apiKey) {
     await httpJson(`${GEMINI_API_BASE}/v1/models`, {
       headers: { 'x-goog-api-key': apiKey },
+      fetchImpl,
     });
   }
 
@@ -311,7 +325,7 @@ export async function fetchStatus({ apiKey, projectId, billingTable, serviceAcco
     };
   }
 
-  const token = await getGoogleAccessToken({ serviceAccountPath, useAdc });
+  const token = await getAccessToken({ serviceAccountPath, useAdc });
   const effectiveProject = projectId || token.projectId || null;
   const gcpHeaders = {
     Authorization: `Bearer ${token.accessToken}`,
@@ -326,20 +340,26 @@ export async function fetchStatus({ apiKey, projectId, billingTable, serviceAcco
   }
 
   let spend = null;
-  let monitoring = { requests: null, quotas: [], usageAvailable: true, usageError: null };
+  let monitoring = {
+    requests: null,
+    quotas: [],
+    usageAvailable: true,
+    usageError: null,
+    limitError: null,
+  };
 
   const tasks = [];
   if (billingTable) {
     const req = buildBigQuerySpendRequest(billingTable, cycle, projectId || null);
     tasks.push(
-      httpJson(req.url, { method: 'POST', headers: gcpHeaders, body: req.body }).then((data) => {
+      httpJson(req.url, { method: 'POST', headers: gcpHeaders, body: req.body, fetchImpl }).then((data) => {
         spend = parseBigQuerySpend(data);
       }),
     );
   }
   if (effectiveProject) {
     tasks.push(
-      fetchMonitoringSummary(effectiveProject, cycle, gcpHeaders).then((res) => {
+      fetchMonitoringSummary(effectiveProject, cycle, gcpHeaders, { fetchImpl }).then((res) => {
         monitoring = res;
       }),
     );
@@ -362,13 +382,17 @@ export async function fetchStatus({ apiKey, projectId, billingTable, serviceAcco
   if (monitoring.usageError) {
     notes.push(`quota usage unavailable: ${monitoring.usageError}`);
   }
+  if (monitoring.limitError) {
+    notes.push(`quota limits unavailable: ${monitoring.limitError}`);
+  }
   if (!spend) {
     notes.push('Cloud Monitoring quotas/requests · add --billing-table project.dataset.table for cycle spend');
   }
 
+  const hasMonitoringError = Boolean(monitoring.usageError || monitoring.limitError);
   return {
     ok: true,
-    usageAvailable: monitoring.usageError ? false : hasUsage,
+    usageAvailable: hasMonitoringError ? false : hasUsage,
     usage: Object.keys(usage).length > 0 ? usage : null,
     quotas: monitoring.quotas,
     note: notes.length > 0 ? notes.join(' · ') : null,

@@ -398,7 +398,7 @@ nonisolated func fetchGeminiMonitoring(
     fetchPage: @Sendable (URL, [String: String]) async throws -> Data = { url, headers in
         try await httpData(url, headers: headers)
     }
-) async throws -> (requests: Double?, quotas: [UsageWindow], usageAvailable: Bool, usageError: String?) {
+) async throws -> (requests: Double?, quotas: [UsageWindow], usageAvailable: Bool, usageError: String?, limitError: String?) {
     let now = Date()
     let end = min(now, cycle.end)
     let reqItems: [(String, String)] = [
@@ -432,8 +432,14 @@ nonisolated func fetchGeminiMonitoring(
     } catch {
         usageError = error.localizedDescription
     }
-    let limitSeries = (try? await fetchAllMonitoringTimeSeries(projectId: projectId, queryItems: limitItems, headers: headers, fetchPage: fetchPage)) ?? []
-    let usageAvailable = usageSeries != nil && usageError == nil
+    var limitSeries: [MonitoringTimeSeriesResponse.Series]?
+    var limitError: String?
+    do {
+        limitSeries = try await fetchAllMonitoringTimeSeries(projectId: projectId, queryItems: limitItems, headers: headers, fetchPage: fetchPage)
+    } catch {
+        limitError = error.localizedDescription
+    }
+    let usageAvailable = usageSeries != nil && usageError == nil && limitError == nil
 
     var totalReqs: Double?
     for series in reqSeries {
@@ -460,7 +466,7 @@ nonisolated func fetchGeminiMonitoring(
     }
 
     var limitsByKey: [String: (limit: Double, metric: String, limitName: String, model: String)] = [:]
-    for series in limitSeries {
+    for series in limitSeries ?? [] {
         guard let maxVal = (series.points ?? []).compactMap({ $0.value?.numeric }).max(),
               maxVal > 0 else { continue }
         let info = seriesKey(series)
@@ -506,7 +512,7 @@ nonisolated func fetchGeminiMonitoring(
             unit: unit))
     }
     quotas.sort { ($0.usedPercent ?? -1) == ($1.usedPercent ?? -1) ? $0.label < $1.label : ($0.usedPercent ?? -1) > ($1.usedPercent ?? -1) }
-    return (totalReqs?.rounded(), quotas, usageAvailable, usageError)
+    return (totalReqs?.rounded(), quotas, usageAvailable, usageError, limitError)
 }
 
 nonisolated func fetchGemini(_ keys: ProviderKeys, cycle: Cycle) async throws -> ProviderStatus {
@@ -555,12 +561,14 @@ nonisolated func fetchGemini(_ keys: ProviderKeys, cycle: Cycle) async throws ->
     var quotas: [UsageWindow] = []
     var monitoringUsageAvailable = true
     var monitoringUsageError: String?
+    var monitoringLimitError: String?
     if let projectId = effectiveProject {
         let monitoring = try await fetchGeminiMonitoring(projectId: projectId, cycle: cycle, headers: gcpHeaders)
         requests = monitoring.requests
         quotas = monitoring.quotas
         monitoringUsageAvailable = monitoring.usageAvailable
         monitoringUsageError = monitoring.usageError
+        monitoringLimitError = monitoring.limitError
     }
 
     let usage: UsageInfo? = (spent != nil || requests != nil)
@@ -571,12 +579,16 @@ nonisolated func fetchGemini(_ keys: ProviderKeys, cycle: Cycle) async throws ->
     if let monitoringUsageError {
         notes.append("quota usage unavailable: \(monitoringUsageError)")
     }
+    if let monitoringLimitError {
+        notes.append("quota limits unavailable: \(monitoringLimitError)")
+    }
     if spent == nil {
         notes.append("Cloud Monitoring quotas/requests · add BigQuery billing table for cycle spend")
     }
+    let hasMonitoringError = monitoringUsageError != nil || monitoringLimitError != nil
     return ProviderStatus(
         ok: true,
-        usageAvailable: monitoringUsageError != nil ? false : hasUsage,
+        usageAvailable: hasMonitoringError ? false : hasUsage,
         usage: usage,
         quotas: quotas,
         note: notes.isEmpty ? nil : notes.joined(separator: " · "),

@@ -38,6 +38,7 @@ struct SageSwiftTests {
         await testAntigravityNullFractionAndZeroOne()
         testWritePrivateFileDirPermissions()
         await testGeminiMonitoringNetUsageFailure()
+        await testGeminiMonitoringLimitFailure()
         testStrictHTTPJSONDecoding()
 
         if failures > 0 {
@@ -413,9 +414,34 @@ struct SageSwiftTests {
 
         check(result?.usageAvailable == false, "fetchGeminiMonitoring must mark usageAvailable=false when net_usage fails")
         check(result?.usageError?.contains("monitoring permission denied") == true, "fetchGeminiMonitoring must surface net_usage error")
+        check(result?.limitError == nil, "fetchGeminiMonitoring should leave limitError nil when quota/limit succeeds")
         check(result?.quotas.count == 1, "fetchGeminiMonitoring should preserve quota limits without fabricated usage")
         check(result?.quotas.first?.usedPercent == nil && result?.quotas.first?.remaining == nil,
               "fetchGeminiMonitoring must not fabricate 0% used / 100% remaining when net_usage fails")
+    }
+
+    static func testGeminiMonitoringLimitFailure() async {
+        let start = parseISO8601("2026-11-01T00:00:00Z")!
+        let end = parseISO8601("2026-12-01T00:00:00Z")!
+        let cycle = Cycle(start: start, end: end, daysInCycle: 30, dayOfCycle: 15)
+
+        let result = try? await fetchGeminiMonitoring(
+            projectId: "demo-proj",
+            cycle: cycle,
+            headers: ["Authorization": "Bearer tok"]
+        ) { url, _ in
+            let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "filter" })?.value ?? ""
+            if filter.contains("quota/limit") {
+                throw ProviderError.http(403, "quota limit permission denied")
+            }
+            return Data("{\"timeSeries\": []}".utf8)
+        }
+
+        check(result?.usageAvailable == false, "fetchGeminiMonitoring must mark usageAvailable=false when quota/limit fails")
+        check(result?.usageError == nil, "fetchGeminiMonitoring should leave usageError nil when net_usage succeeds")
+        check(result?.limitError?.contains("quota limit permission denied") == true, "fetchGeminiMonitoring must surface quota/limit error")
+        check(result?.quotas.isEmpty == true, "fetchGeminiMonitoring should return empty quotas when quota/limit fails")
     }
 
     static func testStrictHTTPJSONDecoding() {
