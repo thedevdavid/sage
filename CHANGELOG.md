@@ -2,6 +2,11 @@
 
 All notable changes to `sage` are documented in this file.
 
+## [0.4.1] - 2026-12-24
+
+### Changed
+- Refreshed `site/bun.lock` transitive dependency `magic-string` (`1.5.1` → `1.5.3`) for Tailwind CSS v4 CLI builds.
+
 ## [0.4.0] - 2026-12-20
 
 ### Breaking Changes
